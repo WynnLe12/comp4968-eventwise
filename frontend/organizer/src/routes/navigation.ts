@@ -33,8 +33,7 @@ export const navGroups: { label: string; items: { id: Page; label: string; icon:
   },
 ];
 
-export const pageTitles: Record<Page, [string, string]> = {
-  dashboard: ["Good morning, Maya", "Here’s what’s happening with your wedding."],
+export const pageTitles: Record<Exclude<Page, "dashboard">, [string, string]> = {
   events: ["My events", "Create, edit, and switch between all your celebrations."],
   coplanners: ["Co-planners", "Manage the people helping plan your event."],
   budget: ["Budget", "Keep every dollar intentional and your plans on track."],

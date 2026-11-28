@@ -83,21 +83,7 @@ export function EventWorkspace({
       );
   }
   // Keep unconnected feature screens from presenting sample data as this event's data.
-  if (
-    page !== "dashboard" &&
-    page !== "events" &&
-    page !== "budget" &&
-    page !== "guests" &&
-    page !== "invitations" &&
-    page !== "vendors" &&
-    page !== "expenses" &&
-    page !== "contracts" &&
-    page !== "coplanners" &&
-    page !== "tasks" &&
-    page !== "timeline" &&
-    page !== "documents" &&
-    page !== "photos"
-  )
+  if (page === "alerts")
     return (
       <>
         <PageHeader page={page} />

@@ -265,6 +265,7 @@ function findAll(node, predicate) {
 function tableHost(vendorId = "") {
   let vendorLoader, expenseLoader;
   let expenseState;
+  let eventId = "10";
   const vendorRequests = [], createRequests = [], updateRequests = [], deleteRequests = [], paymentRequests = [];
   const h = host();
   h.react.useCallback = callback => callback;
@@ -281,7 +282,20 @@ function tableHost(vendorId = "") {
     react: h.react, "react/jsx-runtime": jsx,
     "react-router-dom": { useSearchParams: () => [params, change => { params = typeof change === "function" ? change(params) : change; }] },
     "../../utils/dateFormat": { formatCalendarDate: () => "No due date" },
-    "../../hooks/useResource": { useResource: loader => { if (String(loader).includes("expenseService")) { expenseLoader = loader; return expenseState ?? { data: expenses, loading: false, error: null, reload() {}, update(change) { expenses = change(expenses); } }; } vendorLoader = loader; return { data: [{ id: "v1", eventId: "10", name: "Vendor One" }, { id: "v2", eventId: "10", name: "Vendor Two" }], loading: false, error: null }; } },
+    "../../hooks/useResource": { useResource: loader => {
+      if (String(loader).includes("expenseService")) {
+        expenseLoader = loader;
+        return expenseState ?? {
+          data: expenses.filter(expense => expense.eventId === eventId),
+          loading: false, error: null, reload() {}, update(change) { expenses = change(expenses); },
+        };
+      }
+      vendorLoader = loader;
+      const data = eventId === "10"
+        ? [{ id: "v1", eventId: "10", name: "Vendor One" }, { id: "v2", eventId: "10", name: "Vendor Two" }]
+        : [{ id: "v3", eventId, name: "Vendor Three" }];
+      return { data, loading: false, error: null };
+    } },
     "../../services/vendorService": { vendorService: { list: async eventId => { vendorRequests.push(eventId); return []; } } },
     "../../services/expenseService": { expenseService: { list: async eventId => expenses.filter(expense => expense.eventId === eventId), create: async (eventId, input) => {
       createRequests.push({ eventId, input }); return { id: "900", eventId, vendorId: input.vendorId, categoryId: input.categoryId,
@@ -300,16 +314,19 @@ function tableHost(vendorId = "") {
     "../../components/ui": { Badge: () => null, Button: () => null, Card: () => null, Icon: () => null },
     "../../components/page": { EmptyState: () => null, ErrorState: () => null, PageHeader: () => null, StatCard: () => null },
     "../../data/mockData": { CURRENT_EVENT_ID: "demo" },
-    "../events/EventsContext": { useEvents: () => ({ selectedId: "10", userId: "owner" }) },
-    "../categories/useEventCategories": { useEventCategories: (eventId, accountId) => {
-      assert.equal(eventId, "10"); assert.equal(accountId, "owner"); return categoryState;
+    "../events/EventsContext": { useEvents: () => ({ selectedId: eventId, userId: "owner" }) },
+    "../categories/useEventCategories": { useEventCategories: (requestedEventId, accountId) => {
+      assert.equal(requestedEventId, eventId); assert.equal(accountId, "owner"); return categoryState;
     } },
     "./ExpenseActions": { ExpenseActions: () => null }, "./ExpenseForm": { ExpenseForm: () => null },
     "./ExpenseDeleteDialog": { ExpenseDeleteDialog: () => null }, "./ExpensePaymentForm": { ExpensePaymentForm: () => null },
     "./expensePayments": load("features/expenses/expensePayments.ts"), "./expenseDraft": draftModule,
   });
-  const page = component.Expenses();
-  const render = () => h.render(() => page.type(page.props));
+  let eventHost = h;
+  const render = () => {
+    const page = component.Expenses();
+    return eventHost.render(() => page.type(page.props));
+  };
   return {
     render,
     loadVendorOptions() { render(); return vendorLoader(); },
@@ -334,8 +351,31 @@ function tableHost(vendorId = "") {
     categoryState: value => { categoryState = { ...categoryState, ...value }; },
     retries: () => retries,
     params: () => params,
+    switchEvent(next) {
+      eventHost.cleanup();
+      eventHost = host();
+      Object.assign(h.react, eventHost.react);
+      eventId = next;
+      expenses.push({ id: "5", eventId, vendorId: "v3", vendor: "Second event fee", categoryId: "123",
+        category: "Photography", total: 100, paid: 0, status: "Unpaid" });
+    },
   };
 }
+test("switching events clears a confirmed stale vendor filter and keeps other query parameters", () => {
+  const h = tableHost("v1");
+  assert.deepEqual(h.rows(), ["1", "2"]);
+  assert.equal(h.params().get("vendorId"), "v1");
+  const count = find(h.render(), node => node.props?.className === "expense-result-count");
+  assert.ok(count);
+  assert.deepEqual(findAll(count, node => node.type === "button"), []);
+
+  h.switchEvent("20");
+  assert.deepEqual(h.rows(), ["5"]);
+  assert.equal(h.params().get("vendorId"), null);
+  assert.equal(h.params().get("keep"), "yes");
+  h.openAdd();
+  assert.equal(h.form().props.defaultVendorId, undefined);
+});
 test("table category filter uses IDs, not equal display names, and preserves summary totals", () => {
   const h = tableHost();
   assert.deepEqual(h.rows(), ["1", "2", "3", "4"]);

@@ -2,12 +2,12 @@ import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react"
 import { Hub } from "aws-amplify/utils";
 import { authErrorMessage, inspectAuthSession, isInvalidAuthSession, requireAuthSession, signOut as cognitoSignOut } from "./features/auth/services/authService";
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { AppModal, type ModalName } from "./components/AppModal";
 import { Sidebar, Topbar } from "./components/layout";
 import { LoadingState } from "./components/page";
 import { PublicApp } from "./features/auth/PublicPage";
 import { EventsProvider, useEvents } from "./features/events/EventsContext";
 import { EventWorkspace } from "./features/events/EventWorkspace";
+import { CreateEventModal } from "./features/events/components/CreateEventModal";
 import { AcceptInvitation, invitationAcceptancePath } from "./features/collaboration/AcceptInvitation";
 import { isPublicGuestPage, pagePath } from "./routes/navigation";
 import type { Page, PublicPage } from "./types";
@@ -62,9 +62,10 @@ function PublicRoute({ page, authenticated, onAuthenticated }: {
 function WorkspaceCreateEvent({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { refresh, expireSession } = useEvents();
   const navigate = useNavigate();
-  return <AppModal modal={open ? "event" : null} onClose={onClose} onSaved={onClose}
-    onEventSessionExpired={expireSession}
-    onEventCreated={async ({ userId, event }) => {
+  if (!open) return null;
+  return <CreateEventModal onClose={onClose} onComplete={onClose}
+    onSessionExpired={expireSession}
+    onCreated={async ({ userId, event }) => {
       const loaded = await refresh({ userId, id: event.event_id });
       if (loaded) navigate("/app/dashboard");
       return loaded;
@@ -76,32 +77,21 @@ function WorkspaceLayout({ onSignOut, onSessionExpired, onEventDeleted }: { onSi
   const [createOpen, setCreateOpen] = useState(false);
   const openCreate = useCallback(() => setCreateOpen(true), []);
   const closeCreate = useCallback(() => setCreateOpen(false), []);
-  const location = useLocation();
   const navigate = useNavigate();
-  const currentPage = (location.pathname.split("/").at(-1) || "dashboard") as Page;
-
-  const goToPage = (page: Page) => navigate(pagePath(page));
 
   return (
     <EventsProvider onSessionExpired={onSessionExpired} onCreate={openCreate} onEdit={closeCreate}
       onDeleted={() => { closeCreate(); navigate("/app/events"); onEventDeleted(); }}>
       <div className="app-shell">
-        <Sidebar
-          page={currentPage}
-          setPage={goToPage}
-          open={sidebarOpen}
-          close={() => setSidebarOpen(false)}
-        />
+        <Sidebar open={sidebarOpen} close={() => setSidebarOpen(false)} />
         <div className="app-main">
           <Topbar
             toggleMenu={() => setSidebarOpen(true)}
-            goAlerts={() => goToPage("alerts")}
+            goAlerts={() => navigate(pagePath("alerts"))}
             exit={onSignOut}
           />
           <main className="page-content">
-            <EventWorkspace page={currentPage}>
-              <Suspense fallback={<LoadingState />}><Outlet /></Suspense>
-            </EventWorkspace>
+            <Suspense fallback={<LoadingState />}><Outlet /></Suspense>
           </main>
         </div>
       </div>
@@ -116,7 +106,6 @@ export default function App() {
   const [signingOut, setSigningOut] = useState(false);
   const sessionVersion = useRef(0);
   const signOutPending = useRef(false);
-  const [modal, setModal] = useState<ModalName | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const navigate = useNavigate();
@@ -147,20 +136,11 @@ export default function App() {
     }
   }, [navigate]);
 
-  const openModal = useCallback((name: ModalName) => setModal(name), []);
-  const closeModal = useCallback(() => setModal(null), []);
   const notify = useCallback((message: string, tone: ToastTone = "success") => {
     setToast({ message, tone });
     window.clearTimeout(toastTimer.current);
     toastTimer.current = window.setTimeout(() => setToast(null), tone === "error" ? 4500 : 2600);
   }, []);
-  const showSaved = useCallback(
-    (message: string) => {
-      setModal(null);
-      notify(message);
-    },
-    [notify],
-  );
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
@@ -197,11 +177,6 @@ export default function App() {
     };
   }, [publicGuestPage, refreshSession]);
 
-  useEffect(() => {
-    if (!authenticated) setModal(null);
-  }, [authenticated]);
-
-  // This is also the landing demo callback. It never grants a mock session.
   const enterWorkspace = async () => {
     if (signOutPending.current) return;
     const version = ++sessionVersion.current;
@@ -227,7 +202,6 @@ export default function App() {
     try {
       await cognitoSignOut();
       setAuthenticated(false);
-      setModal(null);
       setToast(null);
       if (destination) navigate(destination);
     } catch (error) {
@@ -242,6 +216,24 @@ export default function App() {
   if ((checkingSession || signingOut) && !publicGuestPage && pathname !== invitationAcceptancePath) {
     return <LoadingState label={signingOut ? "Signing out?" : "Checking your session?"} />;
   }
+
+  const workspacePages: Record<Page, React.ReactNode> = {
+    dashboard: <Dashboard go={go} />,
+    events: <Events go={go} />,
+    budget: <Budget />,
+    expenses: <Expenses />,
+    vendors: <Vendors onToast={notify} />,
+    guests: <Guests onToast={notify} />,
+    templates: <Templates />,
+    tasks: <Tasks onToast={notify} />,
+    timeline: <Timeline onToast={notify} />,
+    documents: <Documents />,
+    invitations: <Invitations />,
+    coplanners: <CoPlanners />,
+    alerts: <Alerts />,
+    photos: <Photos onToast={notify} />,
+    contracts: <Contracts />,
+  };
 
   return (
     <>
@@ -275,26 +267,14 @@ export default function App() {
           }
         >
           <Route index element={<Navigate to="dashboard" replace />} />
-          <Route path="dashboard" element={<Dashboard go={go} />} />
-          <Route path="events" element={<Events go={go} />} />
-          <Route path="budget" element={<Budget openReset={() => openModal("template")} />} />
-          <Route path="expenses" element={<Expenses />} />
-          <Route path="vendors" element={<Vendors onToast={notify} />} />
-          <Route path="guests" element={<Guests onToast={notify} />} />
-          <Route path="templates" element={<Templates />} />
-          <Route path="tasks" element={<Tasks onToast={notify} />} />
-          <Route path="timeline" element={<Timeline onToast={notify} />} />
-          <Route path="documents" element={<Documents />} />
-          <Route path="invitations" element={<Invitations />} />
-          <Route path="coplanners" element={<CoPlanners />} />
-          <Route path="alerts" element={<Alerts />} />
-          <Route path="photos" element={<Photos onToast={notify} />} />
-          <Route path="contracts" element={<Contracts />} />
+          {(Object.keys(workspacePages) as Page[]).map(page => (
+            <Route key={page} path={page} element={<EventWorkspace page={page}>{workspacePages[page]}</EventWorkspace>} />
+          ))}
+          <Route path="*" element={<Navigate to={pagePath("dashboard")} replace />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
 
-      <AppModal modal={authenticated ? modal : null} onClose={closeModal} onSaved={showSaved} />
       {toast && (
         <div
           className={`toast${toast.tone === "error" ? " toast-error" : ""}`}

@@ -6,16 +6,6 @@ import type { Expense, Guest, Money, VendorFields } from "../types";
 
 export const CURRENT_EVENT_ID = "1";
 
-export const budgetDefaults = [
-  { name: "Venue & Catering", pct: 42, color: "#7958e8" },
-  { name: "Photo & Video", pct: 14, color: "#ff6b9a" },
-  { name: "Attire & Beauty", pct: 10, color: "#ffc857" },
-  { name: "Flowers & Decor", pct: 12, color: "#ef73ac" },
-  { name: "Music & Entertainment", pct: 9, color: "#51ad9a" },
-  { name: "Stationery", pct: 5, color: "#5ca3e6" },
-  { name: "Other", pct: 8, color: "#a6a9b6" },
-];
-
 /** Individual obligations linked by IDs, matching the vendor mock totals. */
 export const expensesSeed: Expense[] = [
   { id: "1", eventId: CURRENT_EVENT_ID, vendorId: "1", vendor: "Venue deposit", category: "Venue & Catering", total: 5000, paid: 5000, due: "2027-01-15", dueDate: "2027-01-15", status: "Paid" },
