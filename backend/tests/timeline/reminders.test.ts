@@ -84,7 +84,11 @@ async function setup(options: { publishFails?: number; links?: typeof LINKS | { 
     recipients: new RecipientResolver({
       subscribers: store,
       members: async () => new Set(["sub-owner"]),
-      guests: async () => [{ email: "aunt.jo@example.com", rsvpStatus: "ATTENDING" }, { email: "no@example.com", rsvpStatus: "DECLINED" }],
+      guests: async () => [
+        { email: "aunt.jo@example.com", rsvpStatus: "ACCEPTED" },
+        { email: "no@example.com", rsvpStatus: "REJECTED" },
+        { email: "maybe@example.com", rsvpStatus: "PENDING" },
+      ],
     }),
     publish: async (messages) => {
       published.push(messages);

@@ -23,7 +23,7 @@ const LINKS = { origin: ORIGIN, secret: SECRET };
 async function resolver(options: {
   subscribers?: [sub: string, email: string][];
   members?: string[];
-  guests?: { email?: string; rsvpStatus: string }[];
+  guests?: { email?: string; rsvpStatus: "UNINVITED" | "PENDING" | "ACCEPTED" | "REJECTED" }[];
 } = {}) {
   const store = new MemoryTimelineStore();
   for (const [sub, email] of options.subscribers ?? [["sub-owner", "maya@example.com"], ["sub-planner", "eli@example.com"]]) {
@@ -36,10 +36,11 @@ async function resolver(options: {
     guests: async (eventId) => {
       guestCalls.push(eventId);
       return options.guests ?? [
-        { email: "aunt.jo@example.com", rsvpStatus: "ATTENDING" },
-        { email: "Pending@Example.com ", rsvpStatus: "PENDING" },
-        { email: "no.thanks@example.com", rsvpStatus: "DECLINED" },
-        { rsvpStatus: "ATTENDING" },
+        { email: "Aunt.Jo@Example.com ", rsvpStatus: "ACCEPTED" },
+        { email: "waiting@example.com", rsvpStatus: "PENDING" },
+        { email: "no.thanks@example.com", rsvpStatus: "REJECTED" },
+        { email: "not.invited@example.com", rsvpStatus: "UNINVITED" },
+        { rsvpStatus: "ACCEPTED" },
       ];
     },
   });
@@ -56,18 +57,27 @@ test("a TEAM activity reaches subscribed organizers only, without reading the gu
   assert.deepEqual(guestCalls, []);
 });
 
-test("a GUESTS activity adds guests with an email who haven't declined", async () => {
+test("a GUESTS activity adds only guests who accepted (are coming) and have an email", async () => {
   const { recipients } = await resolver();
   const { recipients: list } = await recipients.resolve("42", new Set(["GUESTS"]));
+  // Awaiting a reply (PENDING), not coming (REJECTED) and not invited (UNINVITED) get nothing.
   assert.deepEqual(list.map((r) => `${r.audience}:${r.email}`), [
-    "ORGANIZER:maya@example.com", "ORGANIZER:eli@example.com", "GUEST:aunt.jo@example.com", "GUEST:pending@example.com",
+    "ORGANIZER:maya@example.com", "ORGANIZER:eli@example.com", "GUEST:aunt.jo@example.com",
   ]);
+});
+
+test("each RSVP status: only ACCEPTED guests are emailed", async () => {
+  for (const [rsvpStatus, emailed] of [["ACCEPTED", true], ["PENDING", false], ["REJECTED", false], ["UNINVITED", false]] as const) {
+    const { recipients } = await resolver({ subscribers: [], guests: [{ email: "g@example.com", rsvpStatus }] });
+    const { recipients: list } = await recipients.resolve("42", new Set(["GUESTS"]));
+    assert.equal(list.length, emailed ? 1 : 0, rsvpStatus);
+  }
 });
 
 test("a removed co-planner's subscription is ignored, and one address gets one email", async () => {
   const { recipients } = await resolver({
     members: ["sub-owner"],
-    guests: [{ email: "MAYA@example.com", rsvpStatus: "ATTENDING" }, { email: "x@example.com", rsvpStatus: "PENDING" }],
+    guests: [{ email: "MAYA@example.com", rsvpStatus: "ACCEPTED" }, { email: "x@example.com", rsvpStatus: "ACCEPTED" }],
   });
   const { recipients: list } = await recipients.resolve("42", new Set(["GUESTS"]));
   assert.deepEqual(list, [
@@ -77,7 +87,7 @@ test("a removed co-planner's subscription is ignored, and one address gets one e
 });
 
 test("very large audiences are capped and reported as truncated", async () => {
-  const guests = Array.from({ length: MAX_RECIPIENTS + 5 }, (_, i) => ({ email: `g${i}@example.com`, rsvpStatus: "PENDING" }));
+  const guests = Array.from({ length: MAX_RECIPIENTS + 5 }, (_, i) => ({ email: `g${i}@example.com`, rsvpStatus: "ACCEPTED" as const }));
   const { recipients } = await resolver({ guests });
   const result = await recipients.resolve("42", new Set(["GUESTS"]));
   assert.equal(result.recipients.length, MAX_RECIPIENTS);
@@ -198,7 +208,7 @@ async function endToEnd(publishAnswer: { queued: number; failed: number } | Erro
     recipients: new RecipientResolver({
       subscribers: store,
       members: async () => new Set(["sub-owner", "sub-planner"]),
-      guests: async () => [{ email: "aunt.jo@example.com", rsvpStatus: "ATTENDING" }],
+      guests: async () => [{ email: "aunt.jo@example.com", rsvpStatus: "ACCEPTED" }],
     }),
     publish: async (messages) => {
       published.push(messages);

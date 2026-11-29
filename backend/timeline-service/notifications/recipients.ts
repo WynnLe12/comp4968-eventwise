@@ -1,7 +1,7 @@
 // Who gets a timeline email (Feature 13). Rules: docs/api/timeline.md §7.
 //
 //   TEAM activity    -> subscribed organizers
-//   GUESTS activity  -> subscribed organizers + guests with an email who haven't declined
+//   GUESTS activity  -> subscribed organizers + guests with an email who accepted the invitation
 //
 // Subscribers are re-checked against event_members on every send, so a removed co-planner
 // stops getting emails even though their subscription row remains. Addresses are compared
@@ -9,6 +9,7 @@
 
 import type { RowDataPacket } from "mysql2/promise";
 import { GuestRepository } from "../../guest-service/repositories/guestRepository";
+import type { RsvpStatus } from "../../guest-service/types";
 import { getDatabasePool } from "../../shared/db/pool";
 import type { TimelineRepository } from "../repositories/timelineRepository";
 import type { Visibility } from "../types";
@@ -24,7 +25,13 @@ export interface Recipient {
 export type MemberSubsLookup = (eventId: string) => Promise<Set<string>>;
 
 /** Guests of the event as stored by the guest service. */
-export type GuestLookup = (eventId: string) => Promise<{ email?: string; rsvpStatus: string }[]>;
+export type GuestLookup = (eventId: string) => Promise<{ email?: string; rsvpStatus: RsvpStatus }[]>;
+
+/**
+ * Only guests who said they're coming get timeline emails (Feature 8 RSVP status).
+ * Not invited yet, awaiting a reply, and not coming are all left out.
+ */
+export const EMAILED_RSVP_STATUS: RsvpStatus = "ACCEPTED";
 
 /** Protects Lambda time and the SES quota if a guest list is unexpectedly large. */
 export const MAX_RECIPIENTS = 500;
@@ -80,7 +87,7 @@ export class RecipientResolver {
       if (email) byEmail.set(email, { email, audience: "ORGANIZER" });
     }
     for (const guest of guests) {
-      if (guest.rsvpStatus === "DECLINED") continue;
+      if (guest.rsvpStatus !== EMAILED_RSVP_STATUS) continue;
       const email = normalizeEmail(guest.email);
       if (email && !byEmail.has(email)) byEmail.set(email, { email, audience: "GUEST" });
     }
