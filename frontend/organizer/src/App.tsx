@@ -1,7 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Hub } from "aws-amplify/utils";
 import { inspectAuthSession, isInvalidAuthSession, requireAuthSession, signOut as cognitoSignOut } from "./features/auth/services/authService";
-import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { matchPath, Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Sidebar, Topbar } from "./components/layout";
 import { ErrorState, LoadingState } from "./components/page";
 import { PublicApp } from "./features/auth/PublicPage";
@@ -227,7 +227,7 @@ export default function App() {
     }
   };
 
-  if ((checkingSession || signingOut) && !publicGuestPage && pathname !== invitationAcceptancePath) {
+  if ((checkingSession || signingOut) && !publicGuestPage && !matchPath(invitationAcceptancePath, pathname)) {
     return <LoadingState label={signingOut ? "Signing out..." : "Checking your sign-in..."} />;
   }
 
