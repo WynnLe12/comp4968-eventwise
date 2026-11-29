@@ -1,18 +1,18 @@
 # Event list and switcher testing
 
-Start the existing Docker MySQL database and Node backend with their existing environment configuration. From `frontend/organizer`, run `npm run dev`; Vite forwards `/api` to the backend on port 3000. Sign in with a Cognito user that has memberships in the local database.
+Follow [organizer setup](../frontend/setup.md). Vite’s default API proxy targets the configured API Gateway stage. For local CRUD checks, deliberately target the [local Events API](../backend/event-service.md). Test Dashboard data and other Lambda-only routes on an approved test stage. Sign in with a Cognito user who has a membership in the target environment.
 
 1. In browser Network tools, verify `GET /api/events` uses the Cognito **access** token in its Bearer header. Do not copy tokens into source files or logs.
-2. Verify the sidebar selector contains only that user's events. It initially selects the first event in the backend's date-sorted response.
-3. Switch events in the sidebar and on the Events page. Confirm the selection, dashboard banner/date/venue/budget, and profile membership role update together. The signed-in profile name must remain the same.
+2. Verify the sidebar selector contains only that user's events. It restores a still-accessible selection for the account in the same tab, or selects the first listed event.
+3. Switch events in the sidebar, or open a different event from My events. Confirm the selection, dashboard banner/date/venue/budget, and profile membership role update together. The signed-in profile name must remain the same.
 4. Verify both OWNER and CO_PLANNER labels using users/memberships with those roles. Event IDs and decimal budgets remain strings without precision loss. No currency is assumed by the API.
 5. Sign in with a user without events: expect an empty selector and a No events state, with no sample event cards or dashboard data.
-6. Stop the backend: expect an error state and Try again. Restart it and retry; the API data should return.
-7. Expire/remove the session or simulate a 401 response: event state must clear and the app must require sign-in again. Cognito credentials are cleared before returning to login.
+6. Simulate an event-list outage. On initial load, expect Try again. After a successful load, expect the selected event to stay visible with a refresh warning. Restore the API and retry.
+7. Expire or remove the session. A definitively invalid session clears protected event data and returns to sign-in. A temporarily unavailable check should show recovery feedback.
 8. Sign out during a slow request, then sign in as another account. Old results and selection must not reappear. Returning focus to the window refreshes events; a selection is retained only for the same account and only if membership still exists.
-9. Navigate to budget, guests, vendors, and other unconnected event sections. They show an unavailable state rather than old sample data. Routes and navigation remain available; those feature components are unchanged. Editing is available to event owners through the dashboard.
+9. Open Budget, Guests, Vendors, and Tasks. Verify that data follows the selected event. Event editing is available to owners through Dashboard.
 
-The dashboard retains its banner, summary card grid, and section cards. Only values supplied by the event APIs are shown; guest counts, spending, planning progress, vendors, tasks, and milestones are not inferred or filled with mock data. Selection is kept in memory only and resets when signing out or changing accounts.
+Dashboard loads event-specific budget, guest, task and payment summaries. Verify that the Tasks complete figure matches the selected event. The selected event ID is kept in session storage per account. Old event data must clear on sign-out or account changes.
 
 Run local checks from `frontend/organizer`:
 
@@ -27,9 +27,9 @@ Tests use mocked authentication/fetch and controlled hook lifecycle checks, plus
 
 ## Create Event
 
-1. Start MySQL, the backend, and Vite using their existing configuration, then sign in. Choose **Create event** on the dashboard, Events page, or no-events empty state.
-2. Verify the existing modal opens with blank values. Name is required (maximum 150 Unicode characters). Date and venue are optional (venue maximum 255 characters); blank date/venue are sent as null. This template-preview form requires a budget; enter 0 for a zero budget (the underlying Event API still supports its existing omitted-budget default). A supplied budget must be nonnegative, at most 9999999999.99, with no more than two fractional digits.
-3. Select an event type from the real template catalog. Its budget defaults load automatically and the read-only preview updates with the total budget. Missing/invalid defaults block submission. The selected `templateId` maps to `template_id`; `totalBudget` maps to `total_budget`. No preview/category amounts are sent or persisted.
+1. Start Vite with the intended API configuration, then sign in. Choose **Create event** on the dashboard, Events page, or no-events empty state.
+2. Verify the existing modal opens with blank values. Name is required (maximum 150 Unicode characters). The organizer form requires an event date. Venue is optional (maximum 255 characters), and a blank venue is sent as null. This template-preview form requires a budget; enter 0 for a zero budget (the underlying Event API still supports its existing omitted-budget default). A supplied budget must be nonnegative, at most 9999999999.99, with no more than two fractional digits.
+3. Select an event type from the real template catalog. Its budget defaults load automatically and the read-only preview updates with the total budget. Missing/invalid defaults block submission. The selected `templateId` maps to `template_id`; `totalBudget` maps to `total_budget`. The browser sends no preview amounts. The server initializes categories from the selected template and event budget.
 4. Submit using **Create event** or Enter. In Network tools confirm one `POST /api/events` with the current Cognito access token and only the supported event fields. Double-click while the request is slow: there must be only one POST; the form and cancel/close actions stay locked until it finishes.
 5. Expect POST 201, followed by GET /api/events. The modal closes and the new event is selected in the switcher and dashboard, including when this was the user's first event. Role comes from the refreshed membership list.
 6. Test an empty name, overlong values, invalid dates, negative/over-precision budgets, and an unavailable template. Validation/API errors must stay in the form without exposing SQL or credentials.
@@ -42,11 +42,11 @@ Local automated tests cover API request/response shapes, validation, safe errors
 ## Selected event details
 
 1. Start the existing backend and Vite, sign in, and select an event. Network tools should show `GET /api/events/{eventId}` with the current Cognito access token. The response is one event object, not an envelope or list.
-2. Confirm the dashboard's name, calendar date, venue, total budget, template ID (if set), and role match that detail response. The event detail endpoint supplies no template label/type; the dashboard displays the available template ID, while catalog names come from the separate template endpoints. No template is displayed when `template_id` is null. Unconnected guest, spending, vendor, task, and expense information remains unavailable.
+2. Confirm the dashboard's name, calendar date, venue, total budget, template ID (if set), and role match that detail response. The event detail endpoint supplies no template label/type; the dashboard displays the available template ID, while catalog names come from the separate template endpoints. No template is displayed when `template_id` is null. The dashboard summary request supplies the guest, budget, task and payment cards.
 3. Switch quickly between two events with network throttling enabled. The old detail request is aborted; its late success or failure must never replace the selected event. Loading hides previous dashboard details and role.
 4. Test both OWNER and CO_PLANNER membership: either may view details; the profile and sidebar role must match the detail response.
 5. Simulate or arrange a detail 403 (membership revoked) or 404 (event removed after listing). Expect the corresponding unavailable/not-found state with no dashboard data, plus Refresh events. The sidebar and Events page remain usable to select another event. A 401 uses the existing sign-out/sign-in flow.
-6. Simulate a detail 500, malformed JSON, or network failure. Expect a generic error and Try again, without internal database details or fallback event content. Restore the service and retry to load the real details.
+6. Simulate a detail 500, malformed JSON, or network failure. Expect Try again on initial load. A failed refresh can preserve the same event’s already-loaded details with a warning. No internal database details should appear. Restore the service and retry to load the real details.
 7. Sign out or switch accounts during a throttled request. Details must clear; the old response cannot populate the new account, including if the same event is shared by both users.
 8. Create an event through the existing form. After the list refresh selects it, verify its detail request completes before dashboard data appears.
 
@@ -55,7 +55,7 @@ Automated tests cover request/response shape, exact string IDs/budgets, role and
 
 ## Edit Event (owners only)
 
-1. Start the existing local services, sign in as an OWNER, select an event, and wait for its detail request to finish. Choose **Edit event** in the dashboard header. The modal should contain the real name, template ID, calendar date, venue, and total budget from GET by ID, with no mock defaults.
+1. Start Vite with the intended API configuration, sign in as an OWNER, select an event, and wait for its detail request to finish. Choose **Edit event** in the dashboard header. The modal should contain the real name, template ID, calendar date, venue, and total budget from GET by ID, with no mock defaults.
 2. Change only the name and save. Inspect Network: PATCH `/api/events/{eventId}` must contain only `name`, authenticated by the Cognito access token. Neither user identity nor membership/ownership/timestamps are sent. Expect HTTP 200, then refreshed GET list/details. The same event remains selected and its new name appears in the switcher.
 3. Reopen without changing anything: Save is disabled. Changing whitespace or decimal formatting alone must not send an update. Change values and choose Cancel: no PATCH is sent, and reopening restores server values.
 4. Clear template or venue: changed blank optional fields send null. These forms require a date, name, and budget. Validate overlong names/venues, nonexistent template IDs, invalid/past dates, negative budgets, and budgets with more than two fractional digits. Errors remain in the modal without exposing server internals.
@@ -64,7 +64,7 @@ Automated tests cover request/response shape, exact string IDs/budgets, role and
 7. Test a server/network error and retry, plus a 401 to confirm the existing authentication flow runs. Network errors can make a save result uncertain; refresh before repeating a write.
 8. Switch events or accounts while a throttled save is in flight. The old editor closes; late results must not select the previous event or overwrite the new selection. Closing/unmounting aborts the browser request, though a write already received by the backend may still complete.
 
-Focused tests cover changed-field construction, schema validation, authenticated PATCH payloads, safe status messages, expected-account guards, owner-only actions, actual prefilled values, cancellation, duplicate guards, refresh-only retry, and stale responses. Live browser/Cognito checks remain manual. No event deletion is implemented.
+Focused tests cover changed-field construction, schema validation, authenticated PATCH payloads, safe status messages, expected-account guards, owner-only actions, actual prefilled values, cancellation, duplicate guards, refresh-only retry, and stale responses. See [Delete Event](#delete-event) for deletion.
 
 
 ## Edit Event type dropdown
@@ -99,4 +99,4 @@ Automated coverage uses controlled React state/effects, the real close-event wir
 3. Confirm deletion of a disposable event with no payment history. Network must show one authenticated `DELETE /api/events/{id}` with no body. During processing, confirmation and edit controls are disabled and closing cannot interrupt the pending write.
 4. Expect 204: both dialogs close, the event disappears from the list/switcher, its selection/details clear, and the app navigates to Events with “Event deleted successfully.” If events remain, choose one explicitly. If none remain, the existing empty state offers Create. Reopen Create and verify clean values and validation.
 5. Simulate 403, 404, 409, network, or server errors. Keep the confirmation/editor and event data, display a safe message, and allow retry. A 401 uses the existing expired-session flow. Switching accounts/events during a pending delete must prevent its late result from modifying the new selection.
-6. Events with recorded expense payments/refunds return 409, preserving Expense's history protection. Cross-event member/document references also block deletion. Other eligible dependent SQL rows follow the existing schema; shared templates and unrelated events remain intact. See `docs/api/delete-event.md` for the full policy and Docker MySQL test command.
+6. Events with recorded expense payments/refunds return 409, preserving Expense's history protection. Cross-event member/document references also block deletion. Other eligible dependent SQL rows follow the existing schema; shared templates and unrelated events remain intact. See the [delete event policy](../api/delete-event.md) for Docker MySQL verification.

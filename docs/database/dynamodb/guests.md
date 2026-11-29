@@ -101,13 +101,13 @@ RSVP form's single **Meal preference** field, which also asks for any allergies 
 characters). `dietaryNotes` is never changed by an RSVP.
 
 No `rsvpToken` attribute or index was needed: a guest's private link carries `eventId` and
-`guestId` signed with HMAC (see [docs/api/rsvp.md](../../docs/api/rsvp.md) §3), so the
+`guestId` signed with HMAC (see [docs/api/rsvp.md](../../api/rsvp.md) §3), so the
 link itself is the table key. Event-wide RSVP settings live in
 [`EventWise_Rsvp`](rsvp.md).
 
 ## Local development
 
-The same code runs against either database. Only `.env` changes:
+The table creation helper and the shared DynamoDB repositories support these targets:
 
 | Mode | `.env` | Database |
 | --- | --- | --- |
@@ -121,7 +121,7 @@ npm run ddb:up             # start DynamoDB Local on 127.0.0.1:8000 (docker-comp
 npm run ddb:create-table   # create EventWise_Guests in DynamoDB Local; safe to run again
 ```
 
-Then set `DYNAMODB_ENDPOINT=http://127.0.0.1:8000` in `.env` and start the backend as usual.
+Set `DYNAMODB_ENDPOINT=http://127.0.0.1:8000` in the local environment for the helper and repository checks. The [local Node server](../../backend/local-development.md) does not serve the organizer's [Guest endpoint](../../api/guest-endpoint.md).
 
 - `npm run ddb:down` stops DynamoDB Local and keeps the data; `npm run ddb:reset` also wipes it
   (run `ddb:create-table` again after a reset).

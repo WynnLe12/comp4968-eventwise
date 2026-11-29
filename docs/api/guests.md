@@ -1,11 +1,11 @@
 # Guest API contract (Feature 7) — DRAFT
 
-The backend and frontend both build against this document. It is a draft until
-Group C approves it; items still open are listed in [section 6](#6-open-decisions).
-After approval, message the other side before changing it, then update this file in a pull request.
+> **Historical record.** This draft proposed event-scoped guest URLs. The implemented organizer uses the [current Guest list API](guest-endpoint.md).
+
+Open design questions from the original draft are retained in [section 6](#6-open-decisions).
 
 Guest data lives in the DynamoDB table `EventWise_Guests`
-(design: [database/dynamodb/guests.md](../../database/dynamodb/guests.md)).
+(design: [guests.md](../database/dynamodb/guests.md)).
 
 ## 1. Routes
 

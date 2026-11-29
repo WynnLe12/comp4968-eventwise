@@ -1,13 +1,13 @@
 # Event Templates API configuration
 
-The Templates page (`src/features/events/Templates.tsx`) and Create Event selector/
-Budget Allocation Preview (`src/features/events/components/CreateEventModal.tsx`)
-already load the catalog and details through `src/services/eventTemplates.ts`.
+The Templates page (`frontend/organizer/src/features/events/Templates.tsx`) and Create Event selector/
+Budget Allocation Preview (`frontend/organizer/src/features/events/components/CreateEventModal.tsx`)
+already load the catalog and details through `frontend/organizer/src/services/eventTemplates.ts`.
 There are no hardcoded template options or allocations to replace. The hardcoded
 keys on the Templates page only select decorative artwork, with a fallback for
 unknown types.
 
-Use these public Vite settings in `.env.local` (restart Vite after changes), or
+Use these public Vite settings in `frontend/organizer/.env.local` (restart Vite after changes), or
 in the frontend hosting build environment before rebuilding:
 
 ```env
@@ -30,8 +30,8 @@ response handling are retained. Empty categories have an explicit preview messag
 Create Event still submits only the selected real `template_id`, event fields and
 budget through the existing authenticated Event API. Its validation, callbacks,
 authentication and POST destination are unchanged. Valid defaults totaling 100%
-are still required by this form. Reading the AWS catalog does not migrate the
+are required by this form. The backend calculates and initializes the selected template's budget categories. Reading the AWS catalog does not migrate the
 Event API: the creation backend must recognize the selected template IDs from the
 same catalog/database. Local and RDS template IDs are not guaranteed to match.
 
-Checks: `npm run typecheck`, `npm test`, and `npm run build`.
+From `frontend/organizer`, run `npm run typecheck`, `npm test`, and `npm run build`. See [organizer setup](setup.md) for the shared API configuration.

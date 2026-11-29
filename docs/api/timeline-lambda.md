@@ -1,6 +1,6 @@
 # Timeline Lambdas deployment guide — Feature 13
 
-Step-by-step console checklist for deploying the event timeline: one DynamoDB table, one SQS queue (plus DLQ), three Lambda functions from one ZIP, API Gateway routes, an EventBridge schedule and SES identities. API contract: [timeline.md](timeline.md). Table design: [database/dynamodb/timeline.md](../../database/dynamodb/timeline.md).
+Step-by-step console checklist for deploying the event timeline: one DynamoDB table, one SQS queue (plus DLQ), three Lambda functions from one ZIP, API Gateway routes, an EventBridge schedule and SES identities. API contract: [timeline.md](timeline.md). Table design: [timeline.md](../database/dynamodb/timeline.md).
 
 Work in **US West (Oregon) us-west-2** throughout. IAM is global; its CloudTrail events appear under N. Virginia, but every resource below is created in Oregon.
 
@@ -55,7 +55,7 @@ Neither VPC Lambda calls Cognito or SES. Organizer emails come from ID tokens ve
 
 3. Copy these from the `eventwise-events` function (**Configuration → Environment variables** and **Configuration → VPC**): `DB_SECRET_ARN`, `DB_HOST`, `DB_NAME`, `DB_PORT`, `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, the two subnet IDs and the security group (`eventwise-lambda-sg`).
 
-4. Decide the app origin. Until Friday's Amplify deploy use `http://localhost:5173`; afterwards switch to the Amplify URL (section 10).
+4. Decide the app origin. For local testing use `http://localhost:5173`; afterwards switch to the Amplify URL (section 10).
 
 ## 3. DynamoDB table
 
@@ -167,7 +167,7 @@ If the queue uses a customer-managed KMS key instead of SSE-SQS, the senders als
 | `TIMELINE_TABLE_NAME` | ✓ | ✓ | | `EventWise_Timeline` |
 | `GUESTS_TABLE_NAME` | ✓ | ✓ | | `EventWise_Guests` |
 | `TIMELINE_SHARE_SECRET` | ✓ | ✓ | | From section 2 — **same value in both** |
-| `GUEST_APP_ORIGIN` | ✓ | ✓ | | `http://localhost:5173` now; Amplify URL after Friday |
+| `GUEST_APP_ORIGIN` | ✓ | ✓ | | `http://localhost:5173` for local testing or the confirmed hosted origin |
 | `TIMELINE_EMAIL_QUEUE_URL` | ✓ | ✓ | | Queue URL from section 4 |
 | `TIMELINE_CORS_ORIGIN` | ✓ | | | Exact browser origin, e.g. `http://localhost:5173` (one origin only) |
 | `DB_SECRET_ARN`, `DB_HOST`, `DB_NAME`, `DB_PORT` | ✓ | ✓ | | Same as `eventwise-events` |
@@ -217,7 +217,7 @@ Then **Deploy API → prod**. A deployment publishes everyone's pending API edit
 3. Retry policy: **off** (or 0 retries). The next run five minutes later picks up anything left; retries could overlap runs.
 4. Let the console create the execution role.
 
-## 10. After Amplify goes live (Friday)
+## 10. After Amplify goes live
 
 On both VPC Lambdas, change `GUEST_APP_ORIGIN` to the Amplify URL, e.g. `https://main.d1234abcd.amplifyapp.com` (no trailing path). On `eventwise-timeline`, change `TIMELINE_CORS_ORIGIN` to the same value. Old localhost links in already-sent emails stop working; the QR code dialog always uses the page's own origin.
 

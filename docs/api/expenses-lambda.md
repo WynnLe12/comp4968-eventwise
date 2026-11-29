@@ -161,9 +161,9 @@ Record a payment using a real `YYYY-MM-DD` date no later than today in UTC, e.g.
 
 Inspect CloudWatch for initialization/runtime failures and verify persistence by reading the created expense again. Do not run the local database verification scripts against shared RDS without reviewing their writes and cleanup.
 
-## 7. Connect the local frontend in the next work item
+## 7. Verify organizer integration
 
-The current expense UI uses `mockExpenseStore` and `CURRENT_EVENT_ID`. Changing the Vite proxy alone cannot connect it to Lambda. Replace mock calls with API requests, use the actual selected event/category/vendor IDs, send the Cognito access token, and preserve backend validation/error handling. Coordinate changes to `vendorExpenseContract.ts` with the vendor owner because it also uses the mock expense store.
+The organizer uses the [expense client](../../frontend/organizer/src/services/expenseService.ts) with the selected event ID and Cognito access token. Verify list, create, update, deletion and payment history against the intended test stage.
 
 With the existing dev proxy, frontend `/api/events/...` requests are forwarded to the API stage as `/events/...`; the browser sees a same-origin request. Direct requests to the API URL require CORS. Vite's development proxy does not exist in an Amplify production build; configure the deployed frontend API base separately. Do not change Cognito pool/client settings until the team confirms the intended IDs.
 

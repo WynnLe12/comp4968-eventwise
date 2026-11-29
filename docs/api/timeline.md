@@ -278,7 +278,7 @@ Same envelope as the other APIs:
 
 ## 10. Out of scope
 
-Per-guest or per-group targeting, SMS or push notifications, recurring activities, calendar (.ics) export, editing a sent reminder, and a separate guest-portal app. The empty `frontend/guest-portal` folder is not used.
+Per-guest or per-group targeting, SMS or push notifications, recurring activities, calendar (.ics) export, editing a sent reminder, and a separate guest-portal app. The current public timeline route is served by `frontend/organizer`.
 
 ## 11. Acceptance examples
 

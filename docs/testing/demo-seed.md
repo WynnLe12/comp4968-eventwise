@@ -1,15 +1,15 @@
 # Demo seed: vendors, expenses and payments
 
-[`scripts/seed-demo-vendors.mjs`](scripts/seed-demo-vendors.mjs) fills one Cognito account with a demo wedding through the deployed API. It signs in the same way the app does, so the data belongs to that account and shows up when you sign in to the app with it.
+[`scripts/seed-demo-vendors.mjs`](../../frontend/organizer/scripts/seed-demo-vendors.mjs) fills one Cognito account with a demo wedding through the deployed API. It signs in the same way the app does, so the data belongs to that account and shows up when you sign in to the app with it.
 
-It never touches the database directly. Every row goes through the API's validation, status rules and membership checks, so it's safe on the shared RDS database and can't change anyone else's events.
+It never touches the database directly. Every write goes through API validation and membership checks. Use an approved test environment and a disposable account or event.
 
 ## Before you run it
 
 - **The demo account exists and can sign in.** Sign in to the app with it once, and finish any first-login steps such as a new password or email confirmation. The script stops if Cognito asks for another step.
 - **`frontend/organizer/.env` has the Cognito settings** (`VITE_COGNITO_USER_POOL_ID`, `VITE_COGNITO_CLIENT_ID`): the same file the app uses.
 - **The events, budget categories, vendors and expenses routes are deployed** on the API. The default is `https://hd63bpgxm8.execute-api.us-west-2.amazonaws.com/prod`, the same API the dev proxy uses.
-- **Node 22** (`nvm use 22`), and `npm ci` has been run in `frontend/organizer/`.
+- **Node.js 22.12 or newer**, and `npm ci` has been run in `frontend/organizer/`.
 
 ## Run it
 
@@ -93,7 +93,7 @@ Rehearse with a throwaway name first, for example `--event-name "Seed test"`, if
 
 ## Tests
 
-[`scripts/seedDemoVendors.test.mjs`](scripts/seedDemoVendors.test.mjs) runs the seed against an in-memory fake API. It covers the first run, a second run, recovery after a partial failure, `--new-event`, an event with no categories, and error messages:
+[`scripts/seedDemoVendors.test.mjs`](../../frontend/organizer/scripts/seedDemoVendors.test.mjs) runs the seed against an in-memory fake API. It covers the first run, a second run, recovery after a partial failure, `--new-event`, an event with no categories, and error messages:
 
 ```bash
 node --test scripts/seedDemoVendors.test.mjs

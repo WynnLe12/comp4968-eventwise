@@ -1,6 +1,6 @@
 # RSVP Lambdas deployment guide — Feature 8
 
-Step-by-step console checklist for deploying invitations and RSVP: one DynamoDB table, one SQS queue (plus DLQ), three Lambda functions from one ZIP, one Step Functions state machine and the API Gateway routes. Emails go through the SES identities the timeline already uses. API contract: [rsvp.md](rsvp.md). Table design: [database/dynamodb/rsvp.md](../../database/dynamodb/rsvp.md).
+Step-by-step console checklist for deploying invitations and RSVP: one DynamoDB table, one SQS queue (plus DLQ), three Lambda functions from one ZIP, one Step Functions state machine and the API Gateway routes. Emails go through the SES identities the timeline already uses. API contract: [rsvp.md](rsvp.md). Table design: [rsvp.md](../database/dynamodb/rsvp.md).
 
 Work in **US West (Oregon) us-west-2** throughout.
 

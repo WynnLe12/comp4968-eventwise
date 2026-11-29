@@ -12,7 +12,7 @@ The database port is bound to `127.0.0.1`, so only your own machine can connect,
 ## Prerequisites
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) installed and **running**.
-- Node.js 22 (`nvm use` in the repo root picks it up from `.nvmrc`). The `npm run db:*` scripts need it.
+- Node.js 22.12 or newer for the backend's `npm run db:*` scripts.
 - Check it works:
 
   ```bash
@@ -23,7 +23,7 @@ The database port is bound to `127.0.0.1`, so only your own machine can connect,
 
 ## First-time setup
 
-1. **Create your local env file** (from the repo root, `comp4968-eventwise/`)
+1. **Create your local env file** (from the repository root)
 
    ```bash
    cp .env.example .env
@@ -47,10 +47,10 @@ The database port is bound to `127.0.0.1`, so only your own machine can connect,
 3. **Check that it loaded**
 
    ```bash
-   docker exec -it eventwise-mysql mysql -ueventwise -plocalpass eventwise -e "SHOW TABLES; SELECT vendor_id, name FROM vendors;"
+   docker exec -it eventwise-mysql mysql -u eventwise -p eventwise -e "SHOW TABLES; SELECT vendor_id, name FROM vendors;"
    ```
 
-   You should see the tables (`events`, `budget_categories`, `vendors`, `expenses`, …) and 10 vendors. A warning about using a password on the command line is normal.
+   You should see the tables (`events`, `budget_categories`, `vendors`, `expenses`, …) and 10 vendors. Enter the disposable local password from your `.env` when prompted.
 
 ## npm scripts
 
@@ -76,15 +76,15 @@ How they work:
 | Host          | `127.0.0.1`                    |
 | Port          | `3307` (not the default 3306)  |
 | User          | `eventwise`                    |
-| Password      | `localpass`                    |
+| Password      | Local value of `DB_PASSWORD` |
 | Database      | `eventwise`                    |
-| Root password | `localroot` (admin tasks only) |
+| Root password | Local Compose root password for admin tasks |
 
-These match `.env.example`. They only work against your local container; never use them in AWS.
+See the [environment example](../../.env.example) and [Compose file](../../docker-compose.yml) for the disposable local defaults.
 
 You can use these in any GUI client (MySQL Workbench, DBeaver, TablePlus or a VS Code MySQL extension).
 
-> **Note:** the backend doesn't load `.env` automatically yet, because no dotenv loader is configured. Until one is added, export the `DB_*` variables in your shell, or have whoever adds the database connection code add a loader.
+> The backend environment loader reads shell variables first, then `backend/.env`, then the repository-root `.env`.
 
 ## Daily commands
 
@@ -94,7 +94,7 @@ You can use these in any GUI client (MySQL Workbench, DBeaver, TablePlus or a VS
 | Reset the seed data               | `npm run db:seed` (in `backend/`)                                         |
 | Rebuild everything                | `npm run db:reset` (in `backend/`)                                        |
 | Check status                      | `docker compose ps`                                                       |
-| Open a MySQL shell                | `docker exec -it eventwise-mysql mysql -ueventwise -plocalpass eventwise` |
+| Open a MySQL shell                | `docker exec -it eventwise-mysql mysql -u eventwise -p eventwise` |
 | View logs                         | `docker compose logs -f` (Ctrl+C stops viewing; MySQL keeps running)      |
 | Stop for the day (keeps data)     | `docker compose stop`                                                     |
 | Remove the container (keeps data) | `docker compose down`                                                     |
@@ -147,7 +147,7 @@ npm run db:seed -- 02_vendors_seed.sql
 Check a value against the seed file's expected results:
 
 ```bash
-docker exec -it eventwise-mysql mysql -ueventwise -plocalpass eventwise -e \
+docker exec -it eventwise-mysql mysql -u eventwise -p eventwise -e \
   "SELECT vendor_id, paid_total, next_due_date FROM vendor_payment_totals WHERE event_id = 1;"
 ```
 
@@ -212,7 +212,7 @@ Then run `npm run db:seed`.
 | `port is already allocated` / port 3307 in use              | Something else is on 3307. Find it with `lsof -iTCP:3307 -sTCP:LISTEN` (macOS/Linux). If it's an old `eventwise-mysql` container, run `docker compose down` first.            |
 | New or changed tables are missing                           | The schema only runs on first start. Run `npm run db:reset`, or `docker compose down -v && docker compose up -d`.                                                             |
 | Status stays `starting` or becomes `unhealthy`              | Check `docker compose logs mysql`. An SQL error in the schema file stops the init, so fix the SQL and then reset with `down -v`.                                              |
-| `Access denied for user 'eventwise'`                        | Check you're using port **3307** and password `localpass`. If you changed the credentials in `docker-compose.yml`, reset with `down -v` so the user is recreated.             |
+| `Access denied for user 'eventwise'`                        | Check port **3307** and the local password in your `.env`. If Compose credentials changed, review the local volume reset warning before recreating the disposable database. |
 | App can't connect on `localhost`                            | Use `127.0.0.1`. Some clients turn `localhost` into a Unix socket connection instead of TCP.                                                                                  |
 | `db:seed` says `No such container`                          | MySQL isn't running. Run `npm run db:up` first.                                                                                                                               |
 | Seed fails with `ERROR 1452 … foreign key constraint fails` | A row points to something that doesn't exist yet. Check the file's number puts it after the files it depends on, and that it only uses the base seed's events and categories. |

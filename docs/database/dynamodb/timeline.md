@@ -2,7 +2,7 @@
 
 Stores each event's timeline activities and the organizers who want timeline emails.
 Events and members stay in RDS MySQL; guests stay in `EventWise_Guests`.
-API contract: [docs/api/timeline.md](../../docs/api/timeline.md).
+API contract: [docs/api/timeline.md](../../api/timeline.md).
 
 ## Table settings
 

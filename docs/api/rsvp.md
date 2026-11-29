@@ -2,7 +2,7 @@
 
 Organizers set an RSVP deadline and send every guest a private RSVP link by email. Guests open the link without an account, say whether they're coming, give a meal preference and any allergies, and (if their invitation allows one) say whether their plus-one is coming. Guests who haven't answered get **one** reminder, and RSVPs close at the deadline.
 
-Deployment: [rsvp-lambda.md](rsvp-lambda.md). Tables: [database/dynamodb/rsvp.md](../../database/dynamodb/rsvp.md) and [guests.md](../../database/dynamodb/guests.md). Code: `backend/rsvp-service/`.
+Deployment: [rsvp-lambda.md](rsvp-lambda.md). Tables: [rsvp.md](../database/dynamodb/rsvp.md) and [guests.md](../database/dynamodb/guests.md). Code: `backend/rsvp-service/`.
 
 ## 1. How it fits together
 

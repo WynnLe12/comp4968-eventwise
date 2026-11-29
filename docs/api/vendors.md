@@ -2,11 +2,11 @@
 
 The backend and frontend both build against this document. If either side needs a change after it's approved, message the other person first, then update this file in a pull request.
 
-The vendor routes live in the shared Event API Lambda, behind API Gateway with the Cognito authorizer. The data lives in the `vendors` table in RDS MySQL. `eventwise_schema.sql` and its EERD are the source of truth.
+The dedicated [Vendors Lambda](vendors-lambda.md) serves these routes behind API Gateway. Vendor data is stored in the `vendors` table in the [MySQL schema](../../database/mysql/schemas/eventwise_schema.sql).
 
 ## 1. Routes
 
-Every route needs a Cognito **ID token** in the `Authorization` header (send the token itself, with no `Bearer` prefix). Every route also checks that the signed-in user belongs to `{eventId}` (`event_members`, either role).
+Organizer requests use `Authorization: Bearer <Cognito access token>`. Vendor routes check the caller's event membership in `event_members` and support both organizer roles.
 
 | Method | Path                                   | Request body                        | Success                                                 |
 | ------ | -------------------------------------- | ----------------------------------- | ------------------------------------------------------- |
@@ -14,6 +14,7 @@ Every route needs a Cognito **ID token** in the `Authorization` header (send the
 | GET    | `/events/{eventId}/vendors/{vendorId}` | none                                | `200`, one Vendor                                       |
 | POST   | `/events/{eventId}/vendors`            | [editable fields](#editable-fields) | `201`, the created Vendor                               |
 | PATCH  | `/events/{eventId}/vendors/{vendorId}` | only the fields that change         | `200`, the updated Vendor                               |
+| PATCH  | `/events/{eventId}/vendors/{vendorId}/contract-expense` | vendor and linked-expense changes | `200`, the saved vendor and expense result |
 | DELETE | `/events/{eventId}/vendors/{vendorId}` | none                                | `204`, no body                                          |
 
 - All status changes use **PATCH**: booking status, contract status, "Mark as cancelled" and moving back to Researching. There is no separate status route.
@@ -29,8 +30,8 @@ Every route that returns a vendor returns this shape:
 
 ```json
 {
-  "id": 17,
-  "eventId": 42,
+  "id": "17",
+  "eventId": "42",
   "name": "The Willow House",
   "category": "Venue & Catering",
   "contactName": "Grace Hill",
@@ -53,8 +54,8 @@ Every route that returns a vendor returns this shape:
 
 | Field            | Type           | Editable          | Notes                                                                       |
 | ---------------- | -------------- | ----------------- | --------------------------------------------------------------------------- |
-| `id`             | number         | no                | `vendors.vendor_id`                                                         |
-| `eventId`        | number         | no                | Comes from the URL; ignored in a request body                               |
+| `id`             | decimal string         | no                | `vendors.vendor_id`                                                         |
+| `eventId`        | decimal string         | no                | Comes from the URL; ignored in a request body                               |
 | `name`           | string         | **yes, required** | Business name, 1–150 characters                                             |
 | `category`       | string \| null | yes               | Up to 100 characters, free text (e.g. "Photography")                        |
 | `contactName`    | string \| null | yes               | Up to 150 characters                                                        |
@@ -219,8 +220,8 @@ POST /events/42/vendors
 
 ```json
 {
-  "id": 23,
-  "eventId": 42,
+  "id": "23",
+  "eventId": "42",
   "name": "Rosewood Rentals",
   "category": null,
   "contactName": null,
@@ -333,7 +334,7 @@ An expense can link to at most one vendor (`expenses.vendor_id`, nullable), and 
 
 ## 9. Schema changes this contract depends on
 
-These vendor changes are already in `eventwise_schema.sql` and the EERD (marked in purple). They're listed as an open design decision in the features document, so the team still needs to approve them before the schema runs on RDS:
+These are the original vendor schema decisions. Compare the [checked-in schema](../../database/mysql/schemas/eventwise_schema.sql) with the target database before deploying a migration. The earlier EERD is referenced by the design notes and is not tracked in this checkout.
 
 | Change                                                                                               | Why                                                                             |
 | ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |

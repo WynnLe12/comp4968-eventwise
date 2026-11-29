@@ -1,5 +1,7 @@
 # Feature 4 fixture setup (commit 3)
 
+> **Historical record.** This is a Feature 4 implementation milestone. For current route and deployment context, see the [Expenses guide](../api/expenses-lambda.md).
+
 These fixtures support later expense API tests. They do not implement the API or prove authorization is enforced.
 
 ## Load on a disposable local database

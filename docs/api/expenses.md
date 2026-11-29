@@ -1,5 +1,7 @@
 # Feature 4: Expense API and payment rules
 
+> **Original API design.** This document preserves the original policies and acceptance examples. For the current implementation and deployment context, see the [Expenses Lambda guide](expenses-lambda.md) and the [expense route handler](../../backend/expense-service/handlers/http.ts).
+
 Status: proposed implementation contract for team review; endpoints are not implemented by this documentation commit.
 Branch: `feature4-expense-tracking` (based on `dev`).
 Scope: expense CRUD, deposit/payment recording, payment history, and category/event spending summaries.

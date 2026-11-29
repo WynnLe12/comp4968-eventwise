@@ -1,13 +1,13 @@
-# Events API
+# Local Events API
 
-`POST /events`, `GET /events`, `GET /events/:eventId`, and `PATCH /events/:eventId` are implemented. Existing health and auth routes are preserved.
+`POST /events`, `GET /events`, `GET /events/:eventId`, `PATCH /events/:eventId`, and `DELETE /events/:eventId` are implemented. Existing health and auth routes are preserved.
 
-The handler verifies a Cognito **access** token using the shared verifier. The service validates input; the repository owns parameterized SQL and a transaction containing both inserts. Ownership always comes from the verified token's `sub`.
+The handler verifies a Cognito **access** token using the shared verifier. The service validates input; the repository owns parameterized SQL and a transaction containing the event, owner membership, and any template budget category inserts. Ownership always comes from the verified token's `sub`.
 
 ## Local testing
 
 1. Start the existing Docker database with `npm run db:up` from `backend`. Do not reset an existing database; the schema must already be initialized.
-2. Set the existing backend `.env` values: `DB_HOST=127.0.0.1`, `DB_PORT=3307`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `COGNITO_USER_POOL_ID`, and `COGNITO_CLIENT_ID`. Use the credentials configured by your Docker Compose setup and the same Cognito pool/client as the frontend.
+2. Set the values in the repository-root `.env` or `backend/.env`: `DB_HOST=127.0.0.1`, `DB_PORT=3307`, `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `COGNITO_USER_POOL_ID`, and `COGNITO_CLIENT_ID`. Use the credentials configured by your Docker Compose setup and the same Cognito pool/client as the frontend.
 3. Run `npm run dev`. Obtain a current access token by signing in through the frontend. Set `$env:ACCESS_TOKEN` locally to that access token; do not commit or share tokens.
 4. In PowerShell:
 
@@ -15,7 +15,7 @@ The handler verifies a Cognito **access** token using the shared verifier. The s
 $body = @{
   name = 'EventWise test event'
   template_id = $null
-  event_date = '2028-02-29'
+  event_date = (Get-Date).AddDays(30).ToString('yyyy-MM-dd')
   venue = 'Garden'
   total_budget = '12500.50'
 } | ConvertTo-Json
@@ -24,9 +24,9 @@ Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:3000/events' -Headers @{ A
 
 Expect HTTP 201 and the created event directly, including `event_id`, timestamps, and the five input fields. IDs and budgets are returned as strings to preserve SQL precision; `event_date` remains `YYYY-MM-DD`. In MySQL, check `events` and `event_members` using the returned ID: exactly one membership should have your verified Cognito sub and role `OWNER`.
 
-Only `name` is required. `template_id`, `event_date`, and `venue` default to null; `total_budget` defaults to zero. A provided template must exist. Name/venue limits are 150/255 characters. Budget accepts a number or decimal string, between 0 and 9999999999.99, with at most two fractional digits. Dates must be real calendar dates between years 1000 and 9999. Unknown fields, including identity and ownership fields, are rejected.
+Only `name` is required. `template_id`, `event_date`, and `venue` default to null; `total_budget` defaults to zero. A provided template must exist. Name/venue limits are 150/255 characters. Budget accepts a number or decimal string, between 0 and 9999999999.99, with at most two fractional digits. Supplied dates must be real calendar dates between years 1000 and 9999 and cannot be in the past. Unknown fields, including identity and ownership fields, are rejected.
 
-Check negative cases: omit the Authorization header, use an invalid/expired token (401), supply an empty name or negative budget (400), supply a nonexistent template (400), malformed JSON (400), or a non-JSON content type (415). Oversized bodies return 413. Unexpected database failures return a generic 500 and roll back the transaction. DELETE routes remain unimplemented.
+Check negative cases: omit the Authorization header, use an invalid/expired token (401), supply an empty name or negative budget (400), supply a nonexistent template (400), malformed JSON (400), or a non-JSON content type (415). Oversized bodies return 413. Unexpected database failures return a generic 500 and roll back the transaction. See the [delete event policy](../api/delete-event.md) for the owner-only DELETE route.
 
 ## List events
 
@@ -51,7 +51,7 @@ Invoke-RestMethod -Method Get -Uri "http://127.0.0.1:3000/events/$eventId" -Head
 
 Expect HTTP 200 with a single event object and your `role` (`OWNER` or `CO_PLANNER`). Response fields and string representations match listing. No other user's membership fields are included. User IDs in query parameters or the body cannot grant access.
 
-Verify with an owner's token and a co-planner's token (200), then an unrelated user's token for that same event (403). Use a confirmed nonexistent event ID for 404. IDs must be positive decimal integers up to `18446744073709551615`; invalid IDs such as `0`, `-1`, `1.5`, or `18446744073709551616` return 400. Leading zeros are normalized. Missing/invalid/expired tokens return 401 before ID validation, and unexpected database failures return a generic 500. DELETE remains unimplemented.
+Verify with an owner's token and a co-planner's token (200), then an unrelated user's token for that same event (403). Use a confirmed nonexistent event ID for 404. IDs must be positive decimal integers up to `18446744073709551615`; invalid IDs such as `0`, `-1`, `1.5`, or `18446744073709551616` return 400. Leading zeros are normalized. Missing/invalid/expired tokens return 401 before ID validation, and unexpected database failures return a generic 500.
 
 ## Update event
 
@@ -69,6 +69,8 @@ Verify GET after PATCH to confirm omitted values are preserved. A co-planner or 
 
 ## Automated tests
 
+Run these commands from `backend/`. The [Events Lambda guide](../api/events-lambda.md) covers roster and collaboration routes.
+
 ```powershell
 npm run typecheck
 npm run build
@@ -79,7 +81,7 @@ The default suite mocks successful token verification and database connections; 
 
 ```powershell
 $env:EVENTWISE_MYSQL_TEST = '1'
-node --env-file=.env --test dist/tests/createEvent.mysql.test.js dist/tests/listEvents.mysql.test.js dist/tests/getEvent.mysql.test.js dist/tests/updateEvent.mysql.test.js
+node --test dist/tests/createEvent.mysql.test.js dist/tests/listEvents.mysql.test.js dist/tests/getEvent.mysql.test.js dist/tests/updateEvent.mysql.test.js
 Remove-Item Env:EVENTWISE_MYSQL_TEST
 ```
 

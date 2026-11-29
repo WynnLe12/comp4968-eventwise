@@ -1,4 +1,6 @@
-﻿# EventWise
+# EventWise
+
+> **Historical record.** This snapshot preserves early MVP scope, team ownership, setup, and implementation status. For current instructions, use the [documentation index](../README.md).
 
 Cloud-based event planning platform. The MVP focuses on organizer workflows; guest-facing self-service is planned for post-MVP.
 
@@ -6,9 +8,9 @@ Cloud-based event planning platform. The MVP focuses on organizer workflows; gue
 
 | Group | Area | MVP scope |
 | --- | --- | --- |
-| A â€” Event & Budget | `frontend/organizer/src/features/events`, `budgets`, `auth`; corresponding backend services | Sign-in and event workspaces; budget categories and automatic allocation; basic event types/templates |
-| B â€” Vendors & Expenses | `frontend/organizer/src/features/vendors`, `expenses`; corresponding backend services | Vendor management and expense tracking |
-| C â€” Guests & Security | `frontend/organizer/src/features/guests`; `backend/guest-service`; shared authentication | Organizer-side guest list management and shared security integration |
+| A — Event & Budget | `frontend/organizer/src/features/events`, `budgets`, `auth`; corresponding backend services | Sign-in and event workspaces; budget categories and automatic allocation; basic event types/templates |
+| B — Vendors & Expenses | `frontend/organizer/src/features/vendors`, `expenses`; corresponding backend services | Vendor management and expense tracking |
+| C — Guests & Security | `frontend/organizer/src/features/guests`; `backend/guest-service`; shared authentication | Organizer-side guest list management and shared security integration |
 
 Group assignments describe ownership during MVP; source code remains organized by feature so ownership can change later.
 
@@ -40,7 +42,7 @@ React frontends; AWS Amplify hosting; Amazon Cognito authentication; Amazon API 
 3. Install dependencies: `npm --prefix frontend/organizer ci` and `npm --prefix backend ci`.
 4. Start the frontend: `npm --prefix frontend/organizer run dev` (normally port 5173).
 5. In another terminal, start the backend: `npm --prefix backend run dev` (normally `http://127.0.0.1:3000`).
-6. Optional, for database work: start local MySQL with `docker compose up -d`. See [docs/architecture/local-mysql-setup.md](docs/architecture/local-mysql-setup.md).
+6. Optional, for database work: start local MySQL with `docker compose up -d`. See [docs/architecture/local-mysql-setup.md](../architecture/local-mysql-setup.md).
 7. Agree on API contracts and database migrations before connecting features. Use feature branches and pull requests; do not commit credentials or Terraform state.
 
 ## TypeScript setup and validation

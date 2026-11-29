@@ -1,6 +1,6 @@
 # DynamoDB table: `EventWise_Rsvp` (Feature 8)
 
-One item per event with its RSVP settings: deadline, start time, reminder, the hosts' note, and the state of the deadline workflow. Guests' answers are stored on their own items in [`EventWise_Guests`](guests.md). API contract: [docs/api/rsvp.md](../../docs/api/rsvp.md).
+One item per event with its RSVP settings: deadline, start time, reminder, the hosts' note, and the state of the deadline workflow. Guests' answers are stored on their own items in [`EventWise_Guests`](guests.md). API contract: [docs/api/rsvp.md](../../api/rsvp.md).
 
 ## Table settings
 
