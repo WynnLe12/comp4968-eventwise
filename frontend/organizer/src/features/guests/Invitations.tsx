@@ -2,12 +2,12 @@
 // reminder and note, sends each guest a private RSVP link by email, and shows where
 // responses stand. Guests answer on the public /rsvp/:token page (GuestRsvp.tsx).
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { EmptyState, ErrorState, LoadingState, PageHeader } from "../../components/page";
 import { Button, Card, Field, SelectField, TextAreaField } from "../../components/ui";
 import { useEvents } from "../events/EventsContext";
-import { EventSessionError } from "../events/services/eventApi";
-import { listGuests, RSVP_LABELS, RSVP_STATUSES, type GuestRecord, type RsvpStatus } from "./services/guestApi";
+import { EventSessionError, type OrganizerEvent } from "../events/services/eventApi";
+import { GuestApiError, listGuests, RSVP_LABELS, RSVP_STATUSES, type GuestRecord, type RsvpStatus } from "./services/guestApi";
 import {
   formatEventDate,
   formatInstant,
@@ -73,16 +73,29 @@ function initialDraft(settings: RsvpSettings | null, eventDate: string | null): 
   return { startTime: "", deadline, reminderDays: "2", message: "", includePending: false };
 }
 
-function sentSummary(queued: number, failed: number, skipped: number): string {
-  const parts = [queued === 0 ? "No new invitations to send" : `Sent ${queued} invitation${queued === 1 ? "" : "s"}`];
-  if (failed) parts.push(`${failed} couldn't be sent; send again to retry them`);
-  if (skipped) parts.push(`${skipped} guest${skipped === 1 ? " has" : "s have"} no email address`);
-  return `RSVP settings saved. ${parts.join(". ")}.`;
+function submissionSummary(accepted: number, failed: number, skipped: number): string {
+  const parts = ["RSVP settings saved."];
+  if (accepted) parts.push(`${accepted} invitation${accepted === 1 ? " submitted." : "s submitted."}`);
+  if (failed) parts.push(`We couldn't confirm submission for ${failed} invitation${failed === 1 ? "" : "s"}. Review the guest list before sending more.`);
+  if (!accepted && !failed) parts.push("No new invitations to send.");
+  if (skipped) parts.push(`${skipped} guest${skipped === 1 ? " was" : "s were"} skipped because their email address is missing or invalid.`);
+  return parts.join(" ");
 }
 
 export function Invitations() {
-  const { selectedEvent, expireSession } = useEvents();
-  const eventId = selectedEvent?.event_id ?? null;
+  const { selectedEvent, userId } = useEvents();
+  if (!selectedEvent || !userId) {
+    return <>
+      <PageHeader page="invitations" />
+      <EmptyState title="Select an event" message="Choose an event in the sidebar to send its invitations." icon="calendar" />
+    </>;
+  }
+  return <EventInvitations key={JSON.stringify([userId, selectedEvent.event_id])} event={selectedEvent} />;
+}
+
+function EventInvitations({ event }: { event: OrganizerEvent }) {
+  const { expireSession, reloadDetails } = useEvents();
+  const eventId = event.event_id;
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [loadError, setLoadError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -90,7 +103,6 @@ export function Invitations() {
   useEffect(() => {
     setLoaded(null);
     setLoadError("");
-    if (!eventId) return;
     const controller = new AbortController();
     Promise.all([getRsvpSettings(eventId, controller.signal), listGuests(eventId)])
       .then(([settings, guests]) => {
@@ -98,20 +110,15 @@ export function Invitations() {
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        if (error instanceof EventSessionError) expireSession();
-        setLoadError(error instanceof Error ? error.message : "We couldn't load your invitations.");
+        if ((error instanceof EventSessionError && !error.unavailable) ||
+            (error instanceof GuestApiError && error.status === 401)) expireSession();
+        if ((error instanceof RsvpApiError || error instanceof GuestApiError) && error.status === 403) reloadDetails();
+        setLoadError(error instanceof EventSessionError || error instanceof RsvpApiError || error instanceof GuestApiError
+          ? error.message : "We couldn't load your invitations. Please try again.");
       });
     return () => controller.abort();
-  }, [eventId, attempt, expireSession]);
+  }, [eventId, attempt, expireSession, reloadDetails]);
 
-  if (!eventId) {
-    return (
-      <>
-        <PageHeader page="invitations" />
-        <EmptyState title="Select an event" message="Choose an event in the sidebar to send its invitations." icon="calendar" />
-      </>
-    );
-  }
   if (loadError) {
     return (
       <>
@@ -130,14 +137,14 @@ export function Invitations() {
   }
   return (
     <InvitationBuilder
-      key={eventId}
       eventId={eventId}
-      eventName={selectedEvent?.name ?? "Your event"}
-      eventDate={selectedEvent?.event_date ?? null}
-      venue={selectedEvent?.venue ?? null}
+      eventName={event.name}
+      eventDate={event.event_date}
+      venue={event.venue}
       loaded={loaded}
-      onSaved={(settings, guests) => setLoaded({ eventId, settings, guests })}
+      onSaved={(settings, guests) => setLoaded(current => current?.eventId === eventId ? { eventId, settings, guests } : current)}
       onSessionExpired={expireSession}
+      onAccessRevoked={reloadDetails}
     />
   );
 }
@@ -150,21 +157,64 @@ function InvitationBuilder({
   loaded,
   onSaved,
   onSessionExpired,
+  onAccessRevoked,
 }: {
   eventId: string;
   eventName: string;
   eventDate: string | null;
   venue: string | null;
   loaded: Loaded;
-  onSaved: (settings: RsvpSettings, guests: GuestRecord[]) => void;
+  onSaved: (settings: RsvpSettings | null, guests: GuestRecord[]) => void;
   onSessionExpired: () => void;
+  onAccessRevoked: () => void;
 }) {
   const { settings, guests } = loaded;
   const [draft, setDraft] = useState<Draft>(() => initialDraft(settings, settings?.eventDate ?? eventDate));
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [formError, setFormError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState<{ text: string; warning: boolean } | null>(null);
   const [sending, setSending] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [staleGuests, setStaleGuests] = useState(false);
+  const [review, setReview] = useState<"needed" | "ready" | null>(null);
+  const [accessError, setAccessError] = useState("");
+  const pending = useRef(false);
+
+  function handleAccessError(error: unknown) {
+    if ((error instanceof EventSessionError && !error.unavailable) ||
+        (error instanceof GuestApiError && error.status === 401)) {
+      setAccessError("Your session has expired. Please sign in again.");
+      onSessionExpired();
+      return true;
+    }
+    if ((error instanceof RsvpApiError || error instanceof GuestApiError) && error.status === 403) {
+      setAccessError("You no longer have access to these invitations.");
+      onAccessRevoked();
+      return true;
+    }
+    return false;
+  }
+
+  async function refreshGuestList(nextSettings = settings) {
+    setRefreshing(true);
+    try {
+      const latest = await listGuests(eventId);
+      onSaved(nextSettings, latest);
+      setStaleGuests(false);
+      setReview(current => current === "needed" ? "ready" : current);
+    } catch (error) {
+      if (!handleAccessError(error)) setStaleGuests(true);
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function retryGuestList() {
+    if (pending.current) return;
+    pending.current = true;
+    try { await refreshGuestList(); }
+    finally { pending.current = false; }
+  }
 
   const counts = useMemo(() => {
     const byStatus = Object.fromEntries(RSVP_STATUSES.map((status) => [status, 0])) as Record<RsvpStatus, number>;
@@ -181,15 +231,16 @@ function InvitationBuilder({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (sending) return;
+    if (pending.current || staleGuests || review || accessError) return;
     const deadline = draft.deadline ? new Date(draft.deadline) : null;
     if (!deadline || Number.isNaN(deadline.getTime())) {
       setErrors({ deadline: "Choose an RSVP deadline." });
       return;
     }
+    pending.current = true;
     setSending(true);
     setFormError("");
-    setNotice("");
+    setNotice(null);
     try {
       const result = await sendInvitations(eventId, {
         deadline: deadline.toISOString(),
@@ -198,14 +249,19 @@ function InvitationBuilder({
         message: draft.message.trim() || null,
         includePending: draft.includePending,
       });
-      // Statuses changed for everyone who was emailed; reload the list for accurate counts.
-      const refreshed = await listGuests(eventId).catch(() => guests);
-      setNotice(sentSummary(result.queued, result.failed, result.skippedNoEmail));
+      setNotice({ text: submissionSummary(result.queued, result.failed, result.skippedNoEmail),
+        warning: result.failed > 0 || result.skippedNoEmail > 0 });
       setDraft((current) => ({ ...current, includePending: false }));
-      onSaved(result.settings, refreshed);
+      onSaved(result.settings, guests);
+      setSending(false);
+      await refreshGuestList(result.settings);
     } catch (error) {
-      if (error instanceof EventSessionError) {
-        onSessionExpired();
+      if (handleAccessError(error)) return;
+      if (!(error instanceof EventSessionError) && (!(error instanceof RsvpApiError) ||
+          error.code === "NETWORK" || error.code === "INVALID_RESPONSE" ||
+          (error.status >= 500 && !["SCHEDULING_FAILED", "UPSTREAM_ERROR"].includes(error.code)))) {
+        setReview("needed");
+        setNotice({ warning: true, text: "We couldn't confirm whether your invitations were submitted. Refresh and review your guest list before sending more." });
         return;
       }
       if (error instanceof RsvpApiError && Object.keys(error.fields).length) {
@@ -214,8 +270,10 @@ function InvitationBuilder({
           ...(error.fields.reminderDaysBefore ? { reminderDays: error.fields.reminderDaysBefore } : {}),
         });
       }
-      setFormError(error instanceof Error ? error.message : "We couldn't send your invitations. Please try again.");
+      setFormError(error instanceof EventSessionError || (error instanceof RsvpApiError && error.code !== "ERROR")
+        ? error.message : "We couldn't submit your invitations. Please try again.");
     } finally {
+      pending.current = false;
       setSending(false);
     }
   };
@@ -228,16 +286,20 @@ function InvitationBuilder({
     ? `Save and send ${counts.willEmail} invitation${counts.willEmail === 1 ? "" : "s"}`
     : settings ? "Save RSVP settings" : "Save and send invitations";
 
+  if (accessError) return <><PageHeader page="invitations" />
+    <EmptyState title="Invitations unavailable" message={accessError} />
+  </>;
+
   return (
     <>
       <PageHeader page="invitations" />
 
       <section className="rsvp-status" aria-label="RSVP status">
         <div className={`rsvp-status-main ${settings?.status === "CLOSED" ? "closed" : ""}`}>
-          {!settings && <><b>Invitations not sent yet</b><span>Set a deadline and send each guest a private RSVP link.</span></>}
+          {!settings && <><b>RSVPs aren't open yet</b><span>Set a deadline and send each guest a private RSVP link.</span></>}
           {settings?.status === "OPEN" && <><b>RSVPs open until {formatInstant(settings.deadline)}</b>
             <span>
-              {settings.reminderSentAt ? `Reminder sent ${formatInstant(settings.reminderSentAt)}.`
+              {settings.reminderSentAt ? `Reminder requested ${formatInstant(settings.reminderSentAt)}.`
                 : settings.reminderAt ? `One reminder goes to guests who haven't answered on ${formatInstant(settings.reminderAt)}.`
                 : "No reminder scheduled."}
             </span></>}
@@ -272,7 +334,18 @@ function InvitationBuilder({
           <h3>Invitation details</h3>
           <form id={FORM_ID} onSubmit={submit} noValidate>
             {formError && <p className="guest-form-error" role="alert">{formError}</p>}
-            {notice && <p className="rsvp-notice" role="status">{notice}</p>}
+            {notice && <p className={notice.warning ? "inline-warning" : "rsvp-notice"} role="status">{notice.text}</p>}
+            {(staleGuests || review === "needed") && <div className="inline-warning" role="status">
+              <span>{staleGuests ? "We couldn't refresh your guest list. The guest information shown may be out of date."
+                : "Refresh your guest list to check the latest guest statuses."}</span>
+              <Button variant="secondary" disabled={refreshing} onClick={() => void retryGuestList()}>
+                {refreshing ? "Refreshing..." : "Refresh guest list"}
+              </Button>
+            </div>}
+            {review === "ready" && <div className="inline-warning" role="status">
+              <span>Review the guest statuses before sending more invitations.</span>
+              <Button variant="secondary" onClick={() => { setReview(null); setDraft(current => ({ ...current, includePending: false })); }}>Continue editing</Button>
+            </div>}
             <fieldset className="guest-form-fieldset" disabled={sending}>
               <div className="form-row">
                 <Field label="Event start time" type="time" value={draft.startTime} error={errors.startTime}
@@ -303,7 +376,7 @@ function InvitationBuilder({
               )}
             </fieldset>
           </form>
-          <Button type="submit" form={FORM_ID} icon="mail" disabled={sending}>
+          <Button type="submit" form={FORM_ID} icon="mail" disabled={sending || refreshing || staleGuests || Boolean(review)}>
             {sending ? "Sending..." : buttonLabel}
           </Button>
         </Card>

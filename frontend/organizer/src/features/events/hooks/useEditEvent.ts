@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Hub } from "aws-amplify/utils";
+import { isInvalidAuthSession } from "../../auth/services/authService";
 import { buildEventPatch, deleteEvent, EventDeleteError, EventSessionError, EventUpdateError, EventValidationError, updateEvent,
   type DeleteEventResult, type EventEditDraft, type OrganizerEvent, type UpdateEventResult } from "../services/eventApi";
 
@@ -27,7 +28,8 @@ export function useEditEvent(original: OrganizerEvent, options: EditEventCallbac
   useEffect(() => { callbacks.current = options; }, [options]);
   useEffect(() => {
     const unsubscribe = Hub.listen("auth", ({ payload }) => {
-      if (["signedIn", "signedOut", "tokenRefresh_failure"].includes(payload.event)) {
+      if (payload.event === "signedIn" || payload.event === "signedOut" ||
+          (payload.event === "tokenRefresh_failure" && isInvalidAuthSession(payload.data?.error))) {
         ++version.current;
         controller.current?.abort();
         callbacks.current.onClose();
@@ -60,7 +62,7 @@ export function useEditEvent(original: OrganizerEvent, options: EditEventCallbac
       callbacks.current.onComplete();
     } catch (failure) {
       if (current !== version.current || !callbacks.current.isCurrent()) return;
-      if (failure instanceof EventSessionError) callbacks.current.onSessionExpired();
+      if (failure instanceof EventSessionError && !failure.unavailable) callbacks.current.onSessionExpired();
       if (failure instanceof EventUpdateError && (failure.status === 403 || failure.status === 404)) setBlocked(true);
       if (failure instanceof EventUpdateError && failure.fieldErrors && Object.values(failure.fieldErrors).some(Boolean)) return failure.fieldErrors;
       setError(failure instanceof EventValidationError || failure instanceof EventUpdateError || failure instanceof EventSessionError
@@ -85,7 +87,7 @@ export function useEditEvent(original: OrganizerEvent, options: EditEventCallbac
       else callbacks.current.onComplete();
     } catch (failure) {
       if (current !== version.current || !callbacks.current.isCurrent()) return;
-      if (failure instanceof EventSessionError) callbacks.current.onSessionExpired();
+      if (failure instanceof EventSessionError && !failure.unavailable) callbacks.current.onSessionExpired();
       setDeleteError(failure instanceof EventDeleteError || failure instanceof EventSessionError ? failure.message
         : "Unable to delete your event. Check your connection and try again.");
     } finally {

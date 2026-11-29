@@ -75,10 +75,21 @@ export interface RsvpAnswer {
 const friendly: Record<string, string> = {
   FORBIDDEN: "You no longer have access to this event.",
   VALIDATION_ERROR: "Check the highlighted fields.",
-  SCHEDULING_FAILED: "We couldn't schedule the reminder and deadline, so no invitations were sent. Please try again.",
+  SCHEDULING_FAILED: "We couldn't set up the RSVP deadline and reminder. Invitations weren't submitted. Please try again.",
   UPSTREAM_ERROR: "We couldn't check your access to this event. Please try again.",
   RSVP_CLOSED: "RSVPs for this event have closed.",
   NOT_FOUND: "This RSVP link isn't valid. Ask the hosts for a new one.",
+};
+
+const fieldMessages: Record<string, string> = {
+  deadline: "Choose a future deadline on or before your event date, within the next year.",
+  startTime: "Enter a valid start time.",
+  reminderDaysBefore: "Choose a reminder before the deadline that hasn't already passed.",
+  message: "Use at most 1,000 characters for your message.",
+  includePending: "Check whether you want to resend invitations to pending guests.",
+  attending: "Let the hosts know whether you're coming.",
+  plusOneAttending: "Check your plus-one choice.",
+  mealChoice: "Use at most 200 characters for your meal preference.",
 };
 
 async function send<T>(path: string, init: RequestInit, token?: string): Promise<T> {
@@ -101,7 +112,9 @@ async function send<T>(path: string, init: RequestInit, token?: string): Promise
   if (response.ok) return body as T;
   if (response.status === 401 && token) throw new EventSessionError("Your session has expired. Please sign in again.");
   const code: string = typeof body?.error?.code === "string" ? body.error.code : "ERROR";
-  throw new RsvpApiError(friendly[code] ?? "Something went wrong. Please try again.", response.status, code, body?.error?.fields ?? {});
+  const fields = code === "VALIDATION_ERROR" && body?.error?.fields && typeof body.error.fields === "object"
+    ? Object.fromEntries(Object.keys(body.error.fields).filter(field => Object.hasOwn(fieldMessages, field)).map(field => [field, fieldMessages[field]])) : {};
+  throw new RsvpApiError(Object.hasOwn(friendly, code) ? friendly[code] : "Something went wrong. Please try again.", response.status, code, fields);
 }
 
 async function organizer<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -118,8 +131,14 @@ export async function getRsvpSettings(eventId: string, signal?: AbortSignal): Pr
   return body?.settings ?? null;
 }
 
-export function sendInvitations(eventId: string, input: SendInvitationsBody): Promise<SendInvitationsResult> {
-  return organizer(`${base(eventId)}/invitations`, { method: "POST", body: JSON.stringify(input) });
+export async function sendInvitations(eventId: string, input: SendInvitationsBody): Promise<SendInvitationsResult> {
+  const result = await organizer<SendInvitationsResult>(`${base(eventId)}/invitations`, { method: "POST", body: JSON.stringify(input) });
+  if (!result?.settings || !["OPEN", "CLOSED"].includes(result.settings.status) ||
+      !Number.isFinite(Date.parse(result.settings.deadline)) ||
+      ![result.queued, result.failed, result.skippedNoEmail].every(count => Number.isSafeInteger(count) && count >= 0)) {
+    throw new RsvpApiError("We couldn't confirm whether your invitations were submitted.", 200, "INVALID_RESPONSE");
+  }
+  return result;
 }
 
 export async function getGuestRsvpLink(eventId: string, guestId: string): Promise<string> {

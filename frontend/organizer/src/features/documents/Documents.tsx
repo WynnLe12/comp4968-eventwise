@@ -216,8 +216,13 @@ export function Documents() {
 
     if (uploading || !eventId) return;
 
-    const file = event.dataTransfer.files[0];
+    const { files } = event.dataTransfer;
+    if (files.length > 1) {
+      setMessage({ type: "error", text: "Drop one file at a time." });
+      return;
+    }
 
+    const file = files[0];
     if (file) {
       void handleUpload(file);
     }
@@ -391,7 +396,7 @@ export function Documents() {
             <b>
               {uploading
                 ? "Uploading your document..."
-                : "Drop files here to upload"}
+                : "Drop a file here to upload"}
             </b>
 
             <span>PDF, DOCX, JPG, PNG up to 10 MB</span>
@@ -401,7 +406,7 @@ export function Documents() {
               disabled={uploading}
               onClick={() => fileInputRef.current?.click()}
             >
-              {uploading ? "Uploading..." : "Choose files"}
+              {uploading ? "Uploading..." : "Choose file"}
             </Button>
           </div>
 

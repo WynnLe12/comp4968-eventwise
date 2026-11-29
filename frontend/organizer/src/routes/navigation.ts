@@ -33,8 +33,7 @@ export const navGroups: { label: string; items: { id: Page; label: string; icon:
   },
 ];
 
-export const pageTitles: Record<Page, [string, string]> = {
-  dashboard: ["Good morning, Maya", "Here’s what’s happening with your wedding."],
+export const pageTitles: Record<Exclude<Page, "dashboard">, [string, string]> = {
   events: ["My events", "Create, edit, and switch between all your celebrations."],
   coplanners: ["Co-planners", "Manage the people helping plan your event."],
   budget: ["Budget", "Keep every dollar intentional and your plans on track."],
@@ -52,6 +51,13 @@ export const pageTitles: Record<Page, [string, string]> = {
 };
 
 export const pagePath = (page: Page) => `/app/${page}`;
+
+export function workspaceDestination(value: unknown): string {
+  const dashboard = pagePath("dashboard");
+  if (typeof value !== "string" || /[\\\s\u0000-\u001f\u007f]/.test(value)) return dashboard;
+  const path = value.split(/[?#]/, 1)[0].toLowerCase().replace(/\/+$/, "");
+  return navGroups.some(group => group.items.some(item => pagePath(item.id) === path)) ? value : dashboard;
+}
 
 /**
  * Public guest pages opened from a shared link or QR code. They render without

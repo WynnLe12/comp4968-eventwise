@@ -5,6 +5,7 @@ import ts from "typescript";
 import * as React from "react";
 import * as jsxRuntime from "react/jsx-runtime";
 import { renderToStaticMarkup } from "react-dom/server";
+import * as router from "react-router-dom";
 
 function loadModule(path, imports, replacements = {}) {
   let source = readFileSync(new URL(path, import.meta.url), "utf8");
@@ -18,6 +19,7 @@ function loadModule(path, imports, replacements = {}) {
       if (name.endsWith("/utils/eventFormValidation")) return loadModule("../src/features/events/utils/eventFormValidation.ts", {});
       if (name.endsWith("/hooks/useEventValidation")) return loadModule("../src/features/events/hooks/useEventValidation.ts", { react: imports.react });
       if (name.endsWith(".css")) return {};
+      if (name === "../../auth/services/authService") return authClassifier;
       if (name === "./DeleteEventDialog") return loadModule("../src/features/events/components/DeleteEventDialog.tsx", { "react/jsx-runtime": jsxRuntime, "../../../components/ui": imports["../../../components/ui"] });
     }
     assert.ok(name in imports, `Unexpected import: ${name}`);
@@ -25,6 +27,8 @@ function loadModule(path, imports, replacements = {}) {
   }, module, module.exports);
   return module.exports;
 }
+
+const authClassifier = { isInvalidAuthSession: error => ["NotAuthorizedException", "SessionExpiredError"].includes(error?.name) };
 
 const first = {
   event_id: "9007199254740993", template_id: null, name: "First event", event_date: "2028-02-29",
@@ -43,6 +47,7 @@ async function withApi(fetch, run, overrides = {}) {
       "../../auth/services/authService": {
         requireAuthSession: async () => identity,
         getCurrentUser: async () => identity.user,
+        ...authClassifier,
         ...overrides,
       },
     });
@@ -126,8 +131,8 @@ async function withListHook(run) {
   const requests = [];
   const refs = [];
   let refIndex = 0;
-  let state;
-  let initialized = false;
+  const states = [];
+  let stateIndex = 0;
   const effects = [];
   const callbacks = [];
   let effectIndex = 0;
@@ -152,8 +157,9 @@ async function withListHook(run) {
           return callbacks[index].callback;
         },
         useState: (initial) => {
-          if (!initialized) { state = initial; initialized = true; }
-          return [state, (next) => { state = typeof next === "function" ? next(state) : next; }];
+          const index = stateIndex++;
+          if (!(index in states)) states[index] = initial;
+          return [states[index], (next) => { states[index] = typeof next === "function" ? next(states[index]) : next; }];
         },
         useRef: (initial) => { const index = refIndex++; refs[index] ??= { current: initial }; return refs[index]; },
         useEffect: (callback, deps) => {
@@ -172,10 +178,12 @@ async function withListHook(run) {
         assert.equal(channel, "auth"); onAuth = listener; return () => { unsubscribed = true; };
       } } },
       "./components/EditEventModal": { EditEventModal: () => null },
+      "../auth/services/authService": authClassifier,
       "./hooks/useEventDetails": { useEventDetails: () => ({}) },
       "./services/eventApi": { EventSessionError, listEvents: (signal) => new Promise((resolve, reject) => requests.push({ resolve, reject, signal })) },
     });
     const render = () => {
+      stateIndex = 0;
       refIndex = 0;
       effectIndex = 0;
       callbackIndex = 0;
@@ -188,7 +196,7 @@ async function withListHook(run) {
     render();
     const cleanup = () => { for (const effect of effects) effect?.cleanup?.(); };
     const settle = () => new Promise((resolve) => setImmediate(resolve));
-    const auth = (event) => onAuth({ payload: { event } });
+    const auth = (event, error) => onAuth({ payload: { event, data: { error } } });
     try { await run({ render, requests, settle, auth, focus: () => focus(), cleanup, EventSessionError, expired: () => expired }); }
     finally { cleanup(); }
     assert.ok(unsubscribed);
@@ -209,7 +217,7 @@ test("event selection is shared, rejects foreign IDs, and survives refresh only 
     render().selectEvent("unrelated-event");
     assert.deepEqual(render().selectedEvent, second);
     const refresh = render().refresh();
-    assert.equal(render().selectedEvent, null);
+    assert.deepEqual(render().selectedEvent, second);
     requests[1].resolve({ userId: "user-a", events: [first, second] });
     await refresh;
     assert.deepEqual(render().selectedEvent, second);
@@ -272,8 +280,13 @@ test("logout, refresh failures, and unmount abort requests and ignore late respo
     requests[1].resolve({ userId: "new-user", events: [second] });
     await settle();
     assert.deepEqual(render().selectedEvent, second);
-    auth("tokenRefresh_failure");
+    auth("tokenRefresh_failure", new Error("offline"));
+    assert.deepEqual(render().events, [second]);
+    assert.match(render().error, /out of date/);
+    const rejected = new Error("expired"); rejected.name = "NotAuthorizedException";
+    auth("tokenRefresh_failure", rejected);
     assert.deepEqual(render().events, []);
+    assert.equal(render().status, "loading");
     focus();
     cleanup();
     assert.ok(requests[2].signal.aborted);
@@ -292,6 +305,28 @@ test("refresh removes an inaccessible selected event instead of retaining it", a
     requests[1].resolve({ userId: "user-a", events: [first] });
     await refresh;
     assert.deepEqual(render().selectedEvent, first);
+  });
+});
+
+test("a transient event-list outage preserves the selection and ignores duplicate refresh requests", async () => {
+  await withListHook(async ({ render, requests, settle, expired }) => {
+    requests[0].resolve({ userId: "user-a", events: [first, second] });
+    await settle();
+    render().selectEvent(second.event_id);
+    const retry = render().refresh();
+    void render().refresh();
+    assert.equal(requests.length, 2);
+    requests[1].reject(new Error("private network error"));
+    await retry;
+    assert.equal(render().status, "ready");
+    assert.deepEqual(render().selectedEvent, second);
+    assert.match(render().error, /out of date/);
+    assert.equal(expired(), 0);
+    const recovery = render().refresh();
+    requests[2].resolve({ userId: "user-a", events: [] });
+    await recovery;
+    assert.equal(render().status, "empty");
+    assert.equal(render().selectedEvent, null);
   });
 });
 
@@ -716,7 +751,7 @@ function elementWith(tree, predicate) {
 
 const settleCollaboration = () => new Promise(resolve => setImmediate(resolve));
 
-test("the App signs out only after invalid session confirmation and keeps transient refresh failures signed in", async () => {
+test("the App routes index, trailing-slash, and unknown paths while preserving session behavior", async () => {
   const hooks = mountHooks();
   const originalWindow = globalThis.window;
   const redirects = [];
@@ -739,14 +774,27 @@ test("the App signs out only after invalid session confirmation and keeps transi
         signOut: async () => { signOuts++; },
       },
       "react-router-dom": { Route, Navigate, Routes: () => null, useNavigate: () => navigate, useLocation: () => ({ pathname: "/app/coplanners" }) },
-      "./components/AppModal": {}, "./components/layout": {}, "./components/page": {},
+      "./features/events/components/CreateEventModal": {}, "./components/layout": {}, "./components/page": {},
       "./features/auth/PublicPage": {}, "./features/events/EventsContext": {}, "./features/events/EventWorkspace": {},
       "./features/collaboration/AcceptInvitation": { invitationAcceptancePath: "/accept-invitation" },
       "./routes/navigation": navigation,
     });
-    const workspace = () => elementWith(hooks.render(App), node => node.type === Route && node.props.path === "/app").props.element;
+    const appRoute = () => elementWith(hooks.render(App), node => node.type === Route && node.props.path === "/app");
+    const workspace = () => appRoute().props.element;
     hooks.render(App);
     await settleCollaboration();
+    const [index, ...pages] = React.Children.toArray(appRoute().props.children);
+    assert.equal(index.props.index, true);
+    assert.deepEqual(index.props.element.props, { to: "dashboard", replace: true });
+    const routes = [{ path: "/app", children: React.Children.toArray(appRoute().props.children).map(({ props }) => props) }];
+    const match = pathname => router.matchRoutes(routes, pathname).at(-1).route.element;
+    assert.equal(match("/app").type, Navigate);
+    assert.equal(match("/app/").type, Navigate);
+    assert.equal(match("/app/tasks/").props.page, "tasks");
+    assert.equal(match("/APP/TASKS").props.page, "tasks");
+    assert.equal(match("/app/unknown").props.to, "/app/dashboard");
+    assert.equal(match("/app/tasks/unknown").props.to, "/app/dashboard");
+    assert.equal(pages.filter(route => route.props.path === "*").length, 1);
     await workspace().props.onSessionExpired();
     assert.equal(signOuts, 0);
     assert.deepEqual(redirects, []);
@@ -760,7 +808,7 @@ test("the App signs out only after invalid session confirmation and keeps transi
     session = { status: "invalid" };
     await workspace().props.onSessionExpired();
     assert.equal(signOuts, 1);
-    assert.deepEqual(redirects, [["/login", { replace: true }]]);
+    assert.deepEqual(redirects, [["/login", { replace: true, state: { returnTo: "/app/coplanners" } }]]);
     assert.equal(workspace().type, Navigate);
   } finally {
     hooks.unmount();
@@ -982,25 +1030,146 @@ test("the existing switcher and profile show the selected event's name and actua
   let state = { events: [first, second], selectedEvent: second, eventDetails: second, detailsStatus: "ready", status: "ready", selectEvent: () => {} };
   const layout = loadModule("../src/components/layout.tsx", {
     react: React, "react/jsx-runtime": jsxRuntime,
-    "../routes/navigation": { navGroups: [] }, "./ui": ui,
+    "react-router-dom": router,
+    "../routes/navigation": navigation, "./ui": ui,
     "../features/auth/hooks/useUserProfile": { useUserProfile: () => ({ profile: { displayName: "Signed-in user", initials: "SU" }, loading: false }) },
     "../features/events/EventsContext": { useEvents: () => state },
     "../features/events/eventPresentation": presentation,
   });
   // Use the actual JSX runtime so nested child arrays are rendered correctly.
-  const sidebar = renderToStaticMarkup(React.createElement(layout.Sidebar, { page: "dashboard", setPage: () => {}, open: false, close: () => {} }));
+  const renderSidebar = path => renderToStaticMarkup(React.createElement(router.MemoryRouter, { initialEntries: [path] },
+    React.createElement(layout.Sidebar, { open: false, close: () => {} })));
+  const sidebar = renderSidebar("/app/tasks/");
   assert.match(sidebar, /Second event/);
   assert.match(sidebar, /Co-planner/);
   assert.match(sidebar, /<select/);
   assert.doesNotMatch(sidebar, /Maya|68%/);
+  assert.match(sidebar, /<a[^>]*aria-current="page"[^>]*href="\/app\/tasks"/);
+  assert.equal((sidebar.match(/aria-current="page"/g) ?? []).length, 1);
+  assert.doesNotMatch(renderSidebar("/app/tasks/unknown"), /aria-current="page"/);
+  assert.doesNotMatch(sidebar, /Help center|> Settings/);
   const topbar = renderToStaticMarkup(React.createElement(layout.Topbar, { toggleMenu: () => {}, goAlerts: () => {}, exit: () => {} }));
   assert.match(topbar, /Signed-in user/);
+  assert.match(topbar, /<span>SU<\/span>/);
   assert.match(topbar, /Co-planner/);
+  assert.match(topbar, /aria-label="Alerts"/);
+  assert.doesNotMatch(topbar, /<kbd|Search anything/);
   state = { ...state, events: [], selectedEvent: null, eventDetails: null, status: "empty" };
-  const empty = renderToStaticMarkup(React.createElement(layout.Sidebar, { page: "dashboard", setPage: () => {}, open: false, close: () => {} }));
+  const empty = renderSidebar("/app/dashboard");
   assert.match(empty, /No events/);
   assert.match(empty, /disabled/);
   assert.doesNotMatch(empty, /First event|Second event|Maya/);
+});
+
+test("profile disclosure offers sign-out and dismisses on Escape and outside pointer", () => {
+  const hooks = mountHooks();
+  const oldDocument = globalThis.document;
+  const oldNode = globalThis.Node;
+  class TestNode {}
+  const handlers = new Map();
+  const inside = new TestNode();
+  let focuses = 0;
+  let exits = 0;
+  globalThis.Node = TestNode;
+  globalThis.document = {
+    addEventListener: (name, callback) => handlers.set(name, callback),
+    removeEventListener: (name, callback) => {
+      assert.equal(handlers.get(name), callback);
+      handlers.delete(name);
+    },
+  };
+  try {
+    const { Topbar } = loadModule("../src/components/layout.tsx", {
+      react: hooks.react, "react/jsx-runtime": jsxRuntime, "react-router-dom": router,
+      "../routes/navigation": navigation, "./ui": ui,
+      "../features/auth/hooks/useUserProfile": { useUserProfile: () => ({ profile: null, loading: false }) },
+      "../features/events/EventsContext": { useEvents: () => ({}) },
+      "../features/events/eventPresentation": presentation,
+    });
+    const render = () => hooks.render(() => Topbar({ exit: () => { exits++; } }));
+    const trigger = tree => elementWith(tree, node => node.props.className === "profile");
+    const menu = tree => elementWith(tree, node => node.props.className === "profile-menu");
+    const initial = render();
+    elementWith(initial, node => node.props.className === "profile-wrap").props.ref.current = {
+      contains: target => target === inside,
+    };
+    trigger(initial).props.ref.current = { focus: () => { focuses++; } };
+    assert.equal(trigger(initial).props["aria-expanded"], false);
+    trigger(initial).props.onClick();
+    let opened = render();
+    assert.equal(trigger(opened).props["aria-expanded"], true);
+    assert.equal(trigger(opened).props["aria-controls"], menu(opened).props.id);
+    assert.equal(React.Children.only(menu(opened).props.children).props.children, "Sign out");
+    handlers.get("pointerdown")({ target: inside });
+    assert.ok(menu(render()));
+    handlers.get("keydown")({ key: "Escape" });
+    assert.equal(focuses, 1);
+    const closed = render();
+    assert.equal(trigger(closed).props["aria-expanded"], false);
+    assert.equal(handlers.size, 0);
+    trigger(closed).props.onClick();
+    opened = render();
+    elementWith(opened, node => node.props.children === "Sign out").props.onClick();
+    assert.equal(exits, 1);
+    handlers.get("pointerdown")({ target: new TestNode() });
+    assert.equal(menu(render()), undefined);
+    assert.equal(focuses, 1);
+  } finally {
+    hooks.unmount();
+    globalThis.document = oldDocument;
+    globalThis.Node = oldNode;
+  }
+});
+
+test("landing keeps the Features anchor and sample illustration with one hero action", () => {
+  let entered = 0;
+  const { Landing } = loadModule("../src/features/auth/pages/Landing.tsx", {
+    "react/jsx-runtime": jsxRuntime, "../../../components/layout": { Brand: () => null }, "../../../components/ui": ui,
+  });
+  const tree = Landing({ setPage() {}, enterApp: () => { entered++; } });
+  const markup = renderToStaticMarkup(tree);
+  assert.match(markup, /href="#features"/);
+  assert.match(markup, /id="features"/);
+  assert.match(markup, /Maya &amp; Eli/);
+  assert.doesNotMatch(markup, /#templates|#how|Explore the demo|Start planning free/);
+  const actions = elementWith(tree, node => node.props.className === "hero-actions");
+  const [cta] = React.Children.toArray(actions.props.children);
+  assert.equal(React.Children.count(actions.props.children), 1);
+  assert.match(renderToStaticMarkup(cta), /Get started/);
+  cta.props.onClick();
+  assert.equal(entered, 1);
+});
+
+test("document drop rejects multiple files and still uploads one valid file", async () => {
+  const hooks = mountHooks();
+  const uploads = [];
+  const { Documents } = loadModule("../src/features/documents/Documents.tsx", {
+    react: hooks.react, "react/jsx-runtime": jsxRuntime,
+    "../../components/page": page, "../../components/ui": ui,
+    "../events/EventsContext": { useEvents: () => ({ selectedId: first.event_id }) },
+    "./documentsApi": {
+      fetchDocuments: async () => [],
+      uploadDocument: async (...args) => { uploads.push(args); },
+    },
+  });
+  const render = () => hooks.render(Documents);
+  render();
+  await settleCollaboration();
+  const tree = render();
+  const markup = renderToStaticMarkup(tree);
+  assert.match(markup, /Drop a file here/);
+  assert.match(markup, /Choose file</);
+  const drop = elementWith(tree, node => node.props.className === "upload-zone").props.onDrop;
+  const file = new File(["first"], "first.pdf", { type: "application/pdf" });
+  const otherFile = new File(["second"], "second.pdf", { type: "application/pdf" });
+  drop({ preventDefault() {}, dataTransfer: { files: [file, otherFile] } });
+  assert.match(renderToStaticMarkup(render()), /Drop one file at a time/);
+  assert.deepEqual(uploads, []);
+  drop({ preventDefault() {}, dataTransfer: { files: [file] } });
+  await settleCollaboration();
+  assert.deepEqual(uploads, [[first.event_id, file]]);
+  assert.match(renderToStaticMarkup(render()), /first.pdf uploaded successfully/);
+  hooks.unmount();
 });
 
 test("event workspace renders loading, empty, retry, and unavailable states instead of mock feature data", () => {
@@ -1337,6 +1506,7 @@ async function withDetailsHook(run) {
       },
     },
     "aws-amplify/utils": { Hub: { listen: (_channel, listener) => { onAuth = listener; return () => {}; } } },
+    "../../auth/services/authService": authClassifier,
     "../services/eventApi": {
       EventSessionError, EventDetailsError,
       getEventDetails: (id, signal) => new Promise((resolve, reject) => requests.push({ id, signal, resolve, reject })),
@@ -1413,6 +1583,25 @@ test("detail authorization errors clear event data and support retry while 401 n
     await settle();
     assert.equal(render().eventDetails, null);
     assert.equal(expired(), 1);
+  });
+});
+
+test("event details retain the last valid result during outages but never restore it after a denial", async () => {
+  await withDetailsHook(async ({ render, requests, settle, EventDetailsError, auth }) => {
+    requests[0].resolve({ userId: "user-a", event: first }); await settle();
+    auth("tokenRefresh_failure");
+    assert.deepEqual(render().eventDetails, first);
+    render().reloadDetails(); render();
+    requests[1].reject(new Error("offline")); await settle();
+    assert.deepEqual(render().eventDetails, first);
+    assert.equal(render().detailsStatus, "error");
+    render().reloadDetails(); render();
+    requests[2].reject(new EventDetailsError(403, "Access revoked")); await settle();
+    assert.equal(render().eventDetails, null);
+    render().reloadDetails(); render();
+    requests[3].reject(new Error("still offline")); await settle();
+    assert.equal(render().eventDetails, null);
+    assert.equal(render().detailsErrorStatus, 403);
   });
 });
 

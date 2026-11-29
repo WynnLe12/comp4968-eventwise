@@ -14,7 +14,7 @@ export interface ResourceState<T> extends ResourceSnapshot<T> {
 }
 
 /** Loads async data and tracks loading/error state. Pass a stable (memoized) loader. */
-export function useResource<T>(loader: () => Promise<T>): ResourceState<T> {
+export function useResource<T>(loader: () => Promise<T>, retainOnError?: (error: unknown) => boolean): ResourceState<T> {
   const [state, setState] = useState<ResourceSnapshot<T>>({
     data: null,
     loading: true,
@@ -30,12 +30,12 @@ export function useResource<T>(loader: () => Promise<T>): ResourceState<T> {
         if (active) setState({ data, loading: false, error: null });
       })
       .catch((error: unknown) => {
-        if (active) setState({ data: null, loading: false, error });
+        if (active) setState(current => ({ data: retainOnError?.(error) ? current.data : null, loading: false, error }));
       });
     return () => {
       active = false;
     };
-  }, [loader, request]);
+  }, [loader, request, retainOnError]);
 
   const reload = useCallback(() => setRequest((value) => value + 1), []);
   const update = useCallback(

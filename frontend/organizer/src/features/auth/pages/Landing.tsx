@@ -17,8 +17,6 @@ export function Landing({ setPage, enterApp }: { setPage: (p: PublicPage) => voi
         <Brand />
         <nav>
           <a href="#features">Features</a>
-          <a href="#templates">Templates</a>
-          <a href="#how">How it works</a>
         </nav>
         <div className="landing-actions">
           <Button variant="ghost" onClick={() => setPage("login")}>
@@ -43,10 +41,7 @@ export function Landing({ setPage, enterApp }: { setPage: (p: PublicPage) => voi
           </p>
           <div className="hero-actions">
             <Button onClick={enterApp}>
-              Explore the demo <Icon name="arrow" size={17} />
-            </Button>
-            <Button variant="secondary" onClick={() => setPage("signup")}>
-              Start planning free
+              Get started <Icon name="arrow" size={17} />
             </Button>
           </div>
           <div className="hero-proof">

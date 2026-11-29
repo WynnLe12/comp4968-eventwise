@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import QRCode from "qrcode";
 import { Badge, Button, Card, Field, Icon, Modal, SelectField, TextAreaField } from "../../components/ui";
 import { EmptyState, ErrorState, LoadingState, PageHeader } from "../../components/page";
@@ -40,7 +40,7 @@ import {
 } from "./timelineFormat";
 import "./timeline.css";
 
-type Toast = (message: string, tone?: "success" | "error") => void;
+type Toast = (message: string, tone?: "success" | "warning" | "error") => void;
 
 export function Timeline({ onToast }: { onToast: Toast }) {
   const { selectedEvent, status } = useEvents();
@@ -61,7 +61,7 @@ export function Timeline({ onToast }: { onToast: Toast }) {
 }
 
 function TimelineBoard({ event, onToast }: { event: OrganizerEvent; onToast: Toast }) {
-  const { expireSession } = useEvents();
+  const { expireSession, reloadDetails } = useEvents();
   const [items, setItems] = useState<TimelineItem[] | null>(null);
   const [loadError, setLoadError] = useState("");
   const [reloadCount, setReloadCount] = useState(0);
@@ -77,19 +77,32 @@ function TimelineBoard({ event, onToast }: { event: OrganizerEvent; onToast: Toa
     const controller = new AbortController();
     setLoadError("");
     listTimeline(eventId, controller.signal)
-      .then(setItems)
+      .then(result => { if (!controller.signal.aborted) setItems(result); })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return;
-        if (error instanceof EventSessionError) return expireSession();
-        setLoadError(error instanceof Error ? error.message : "We couldn't load the timeline.");
+        if ((error instanceof EventSessionError && !error.unavailable) ||
+            (error instanceof TimelineApiError && error.status === 403)) {
+          setItems(null);
+          if (error instanceof EventSessionError) expireSession();
+          else reloadDetails();
+        }
+        setLoadError(error instanceof EventSessionError || error instanceof TimelineApiError ? error.message : "We couldn't load the timeline. Please try again.");
       });
     return () => controller.abort();
-  }, [eventId, reloadCount, expireSession]);
+  }, [eventId, reloadCount, expireSession, reloadDetails]);
 
   /** For errors after a save or delete: session -> sign in; stale data -> toast and refresh. */
   const handleActionError = useCallback((error: unknown): boolean => {
-    if (error instanceof EventSessionError) {
+    if (error instanceof EventSessionError && !error.unavailable) {
+      setItems(null);
+      setLoadError(error.message);
       expireSession();
+      return true;
+    }
+    if (error instanceof TimelineApiError && error.status === 403) {
+      setItems(null);
+      setLoadError(error.message);
+      reloadDetails();
       return true;
     }
     if (error instanceof TimelineApiError && (error.code === "VERSION_CONFLICT" || error.code === "NOT_FOUND")) {
@@ -98,7 +111,7 @@ function TimelineBoard({ event, onToast }: { event: OrganizerEvent; onToast: Toa
       return true;
     }
     return false;
-  }, [expireSession, onToast, reload]);
+  }, [expireSession, onToast, reload, reloadDetails]);
 
   const visible = useMemo(
     () => (items ?? []).filter((item) => !guestView || item.visibility === "GUESTS"),
@@ -136,7 +149,10 @@ function TimelineBoard({ event, onToast }: { event: OrganizerEvent; onToast: Toa
   return (
     <>
       {header}
-      {loadError && <div className="form-error-banner" role="alert"><Icon name="alert" /> {loadError}</div>}
+      {loadError && <div className="inline-warning" role="status">
+        <span>We couldn't refresh the timeline. Some activities may be out of date.</span>
+        <Button variant="secondary" onClick={reload}>Refresh timeline</Button>
+      </div>}
       {!guestView && <EmailOptIn eventId={eventId} onSessionExpired={expireSession} />}
       {guestView && (
         <div className="guest-view-banner">
@@ -250,11 +266,13 @@ function TimelineBoard({ event, onToast }: { event: OrganizerEvent; onToast: Toa
           eventId={eventId}
           item={deleting}
           onClose={() => setDeleting(null)}
-          onDeleted={(message) => {
+          onDeleted={(message, tone) => {
+            setItems(current => current?.filter(item => item.itemId !== deleting.itemId) ?? null);
             setDeleting(null);
-            onToast(message);
+            onToast(message, tone);
             reload();
           }}
+          onReview={() => { setDeleting(null); setItems(null); reload(); }}
           onActionError={(error) => {
             if (handleActionError(error)) {
               setDeleting(null);
@@ -447,27 +465,42 @@ function DeleteActivityDialog({
   onClose,
   onDeleted,
   onActionError,
+  onReview,
 }: {
   eventId: string;
   item: TimelineItem;
   onClose: () => void;
-  onDeleted: (message: string) => void;
+  onDeleted: Toast;
   onActionError: (error: unknown) => boolean;
+  onReview: () => void;
 }) {
+  const descriptionId = useId();
+  const pending = useRef(false);
   const [notify, setNotify] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
+  const [uncertain, setUncertain] = useState(false);
 
   async function confirm() {
+    if (pending.current || uncertain) return;
+    pending.current = true;
     setDeleting(true);
     setError("");
     try {
       await deleteTimelineItem(eventId, item.itemId, notify);
-      onDeleted(notify ? "Activity deleted. Affected people will be emailed." : "Activity deleted.");
+      if (notify) onDeleted("Activity deleted. We couldn't confirm that notifications were sent.", "warning");
+      else onDeleted("Activity deleted.");
     } catch (caught) {
       if (onActionError(caught)) return;
-      setError(caught instanceof Error ? caught.message : "Something went wrong. Please try again.");
+      if (caught instanceof TimelineApiError && (caught.status === 0 || caught.status >= 500)) {
+        setUncertain(true);
+        setError("We couldn't confirm whether this activity was deleted. Refresh the timeline to check.");
+      } else {
+        setError(caught instanceof TimelineApiError || caught instanceof EventSessionError
+          ? caught.message : "We couldn't delete this activity. Please try again.");
+      }
     } finally {
+      pending.current = false;
       setDeleting(false);
     }
   }
@@ -475,21 +508,23 @@ function DeleteActivityDialog({
   return (
     <Modal
       title="Delete activity?"
-      onClose={onClose}
+      descriptionId={descriptionId}
+      onClose={() => { if (!pending.current) onClose(); }}
       footer={
         <>
           <Button variant="ghost" onClick={onClose} disabled={deleting}>Cancel</Button>
-          <Button variant="danger" icon="trash" onClick={confirm} disabled={deleting}>{deleting ? "Deleting..." : "Delete"}</Button>
+          {uncertain ? <Button onClick={onReview}>Refresh timeline</Button> :
+            <Button variant="danger" icon="trash" onClick={confirm} disabled={deleting}>{deleting ? "Deleting..." : "Delete"}</Button>}
         </>
       }
     >
-      {error && <div className="form-error-banner" role="alert"><Icon name="alert" /> {error}</div>}
-      <p className="tl-delete-text">
+      {error && <div className={uncertain ? "inline-warning" : "form-error-banner"} role="alert"><Icon name="alert" /> {error}</div>}
+      <p className="tl-delete-text" id={descriptionId}>
         <b>{item.title}</b> ({formatRange(item)}) will be removed from the timeline{item.visibility === "GUESTS" ? " and the guest page" : ""}.
-        Any reminder for it is cancelled.
+        {" "}Any reminder for it will be cancelled.
       </p>
       <label className="check-field">
-        <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+        <input type="checkbox" checked={notify} disabled={deleting || uncertain} onChange={(e) => setNotify(e.target.checked)} />
         <div>
           <b>Email affected people that it was removed</b>
           <span>

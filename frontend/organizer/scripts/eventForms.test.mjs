@@ -13,6 +13,7 @@ function load(path, imports = {}, replacements = {}) {
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX } }).outputText;
   new Function("require", "module", "exports", compiled)((name) => {
     if (name.endsWith(".css")) return {};
+    if (name === "../../auth/services/authService" && !(name in imports)) return { isInvalidAuthSession: () => false };
     assert.ok(name in imports, `Unexpected import ${name}`);
     return imports[name];
   }, module, module.exports);
@@ -106,41 +107,94 @@ test("local date-only validation accepts today/future and rejects past/empty/imp
   assert.equal(validation.eventDateError("2028-02-30", "2028-03-01"), "Enter a valid event date.");
 });
 
-test("Strict Mode focus setup/cleanup replay does not validate a freshly opened Event form", () => {
+function modalHost(props, onRestore = () => {}) {
+  const globals = { document: globalThis.document, HTMLElement: globalThis.HTMLElement, getComputedStyle: globalThis.getComputedStyle };
+  let setup, cleanup, refIndex = 0;
+  const listeners = new Map();
+  class Element {
+    isConnected = true;
+    inert = false;
+    tabIndex = 0;
+    matches() { return false; }
+    getClientRects() { return [{}]; }
+    closest(selector) { return selector === ".modal-body" && this.inBody ? this : null; }
+    focus() { globalThis.document.activeElement = this; }
+  }
+  const opener = new Element();
+  opener.focus = () => { onRestore(); globalThis.document.activeElement = opener; };
+  const backdrop = new Element();
+  const dialog = new Element();
+  const close = new Element();
+  const input = new Element();
+  input.inBody = true;
+  const submit = new Element();
+  const stops = [close, input, submit];
+  dialog.querySelectorAll = () => stops;
+  dialog.contains = node => node === dialog || stops.includes(node);
+  globalThis.HTMLElement = Element;
+  globalThis.getComputedStyle = () => ({ visibility: "visible" });
+  globalThis.document = { activeElement: opener, body: { children: [opener, backdrop] },
+    addEventListener: (event, callback) => listeners.set(event, callback),
+    removeEventListener: (event) => listeners.delete(event),
+  };
+  const { Modal } = load("components/ui/Modal.tsx", {
+    react: {
+      useId: () => "dialog-title",
+      useRef: initial => ({ current: [backdrop, dialog][refIndex++] ?? initial }),
+      useLayoutEffect: callback => { setup = callback; },
+    },
+    "react-dom": { createPortal: node => node }, "react/jsx-runtime": jsx, "./Icon": { Icon: () => null },
+  });
+  const tree = Modal(props);
+  return { tree, opener, input, close, submit, listeners,
+    mount() { cleanup = setup(); },
+    replayEffect() { cleanup(); cleanup = setup(); },
+    async unmount() { backdrop.isConnected = false; cleanup?.(); cleanup = null; await Promise.resolve(); },
+    restoreGlobals() { cleanup?.(); Object.assign(globalThis, globals); },
+  };
+}
+
+test("Strict Mode focus setup/cleanup replay does not validate a freshly opened Event form", async () => {
   const host = formHost("create");
-  const previousDocument = globalThis.document;
-  let effect, restores = 0, focuses = 0, refIndex = 0;
-  const opener = { isConnected: true, focus() {
-    restores++;
-    // Focusing the opener blurs the automatically focused name field in a browser.
-    host.blur("name");
-    globalThis.document.activeElement = opener;
-  } };
-  const input = { isConnected: true, focus() { focuses++; globalThis.document.activeElement = input; } };
-  const dialog = { isConnected: true, querySelector: () => input };
-  globalThis.document = { activeElement: opener };
+  let restores = 0;
+  const modal = modalHost(host.render().props, () => { restores++; host.blur("name"); });
   try {
-    const { Modal } = load("components/ui/Modal.tsx", {
-      react: { useRef: (initial) => refIndex++ === 0 ? { current: dialog } : { current: initial }, useEffect: (callback) => { effect = callback; } },
-      "react-dom": { createPortal: (node) => node }, "react/jsx-runtime": jsx, "./Icon": { Icon: () => null },
-    }, { "document.body": "null" });
-    Modal(host.render().props);
-    const firstCleanup = effect();
-    firstCleanup(); // Strict Mode replays effects while the dialog remains mounted.
-    const finalCleanup = effect();
-    assert.equal(focuses, 2);
+    modal.mount();
+    modal.replayEffect();
+    assert.equal(globalThis.document.activeElement, modal.input);
     assert.equal(restores, 0);
     assert.doesNotMatch(host.html(), /Event name is required\.|expense-form-error|aria-invalid="true"/);
     host.change("name", "");
-    assert.doesNotMatch(host.html(), /Event name is required\./); // No false touched state either.
-    dialog.isConnected = false; input.isConnected = false;
-    finalCleanup(); // Actual unmount must still restore the original opener.
+    assert.doesNotMatch(host.html(), /Event name is required\./);
+    await modal.unmount();
     assert.equal(restores, 1);
-    assert.equal(globalThis.document.activeElement, opener);
-  } finally {
-    host.cleanup();
-    if (previousDocument === undefined) delete globalThis.document; else globalThis.document = previousDocument;
-  }
+    assert.equal(globalThis.document.activeElement, modal.opener);
+  } finally { host.cleanup(); modal.restoreGlobals(); }
+});
+
+test("shared modal traps both Tab directions, labels the dialog and restores the inert background", async () => {
+  let dismissed = 0;
+  const modal = modalHost({ title: "Delete activity?", descriptionId: "description", onClose: () => dismissed++ });
+  try {
+    modal.mount();
+    const dialog = find(modal.tree, node => node.props?.role === "dialog");
+    assert.equal(dialog.props["aria-labelledby"], "dialog-title");
+    assert.equal(dialog.props["aria-describedby"], "description");
+    assert.equal(modal.opener.inert, true);
+    assert.equal(globalThis.document.activeElement, modal.input);
+    modal.close.focus();
+    modal.listeners.get("keydown")({ key: "Tab", shiftKey: true, preventDefault() {} });
+    assert.equal(globalThis.document.activeElement, modal.submit);
+    modal.listeners.get("keydown")({ key: "Tab", preventDefault() {} });
+    assert.equal(globalThis.document.activeElement, modal.close);
+    modal.listeners.get("focusin")({ target: modal.opener });
+    assert.equal(globalThis.document.activeElement, modal.input);
+    modal.listeners.get("keydown")({ key: "Escape", preventDefault() {} });
+    assert.equal(dismissed, 1);
+    await modal.unmount();
+    assert.equal(modal.opener.inert, false);
+    assert.equal(globalThis.document.activeElement, modal.opener);
+  } finally { modal.restoreGlobals(); }
 });
 
 for (const mode of ["create", "edit"]) {
@@ -180,13 +234,14 @@ for (const mode of ["create", "edit"]) {
       const root = host.render();
       if (method === "Cancel") find(root.props.footer, (node) => node.props?.children === "Cancel").props.onClick();
       else {
-        // Use the real Modal's close wiring without a browser portal/focus effect.
-        const { Modal } = load("components/ui/Modal.tsx", { react: { useRef: () => ({ current: null }), useEffect() {} },
-          "react-dom": { createPortal: (node) => node }, "react/jsx-runtime": jsx, "./Icon": { Icon: () => null } }, { "document.body": "null" });
-        const dialog = Modal(root.props);
-        if (method === "X") find(dialog, (node) => node.props?.["aria-label"] === "Close").props.onClick();
-        if (method === "Escape") dialog.props.onKeyDown({ key: "Escape", stopPropagation() {} });
-        if (method === "backdrop") dialog.props.onMouseDown();
+        const modal = modalHost(root.props);
+        modal.mount();
+        try {
+          if (method === "X") find(modal.tree, node => node.props?.["aria-label"] === "Close").props.onClick();
+          if (method === "Escape") modal.tree.props.onKeyDown({ key: "Escape", preventDefault() {}, stopPropagation() {} });
+          if (method === "backdrop") modal.tree.props.onMouseDown({ stopPropagation() {} });
+          await modal.unmount();
+        } finally { modal.restoreGlobals(); }
       }
       assert.equal(host.closeCount(), 1);
       // Explicit cleanup also works before the parent's unmount is processed.
@@ -307,6 +362,7 @@ test("the real EventsProvider unmounts editors on close, event/account switching
     "aws-amplify/utils": { Hub: { listen: (_channel, listener) => { auth = listener; return () => {}; } } },
     "./hooks/useEventDetails": { useEventDetails: (id) => ({ eventDetails: events.find((event) => event.event_id === id) ?? null }) },
     "./components/EditEventModal": { EditEventModal: () => null },
+    "../auth/services/authService": { isInvalidAuthSession: () => false },
   });
   const props = { children: null, onSessionExpired() {}, onCreate: () => creates++, onEdit: () => closeCreates++, onDeleted: () => deleted++ };
   const render = () => {

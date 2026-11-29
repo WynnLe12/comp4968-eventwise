@@ -1,5 +1,5 @@
 import { formatCalendarDate } from "../../utils/dateFormat";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useResource } from "../../hooks/useResource";
 import { vendorService } from "../../services/vendorService";
@@ -35,11 +35,24 @@ export function Expenses() {
 
 function EventExpenses({ eventId, accountId }: { eventId: string; accountId: string }) {
   const [params, setParams] = useSearchParams();
-  const vendorId = params.get("vendorId") || null;
+  const requestedVendorId = params.get("vendorId") || null;
   const loadVendors = useCallback(() => vendorService.list(eventId), [eventId]);
   const { data: vendorData, loading: vendorsLoading, error: vendorsError, reload: reloadVendors } = useResource(loadVendors);
   const vendors = vendorData ?? [];
-  const selectedVendor = vendors.find((vendor) => vendor.id === vendorId);
+  const selectedVendor = vendors.find((vendor) => vendor.id === requestedVendorId && vendor.eventId === eventId);
+  const staleVendor = Boolean(requestedVendorId && vendorData && !vendorsLoading && !vendorsError && !selectedVendor);
+  const vendorId = staleVendor ? null : requestedVendorId;
+  const clearVendorFilter = useCallback(() => {
+    setParams((current) => {
+      const next = new URLSearchParams(current);
+      next.delete("vendorId");
+      return next;
+    }, { replace: true });
+  }, [setParams]);
+
+  useEffect(() => {
+    if (staleVendor) clearVendorFilter();
+  }, [staleVendor, clearVendorFilter]);
   const vendorNames = new Map(vendors.map((vendor) => [vendor.id, vendor.name]));
   const { categories, loading: categoriesLoading, error: categoriesError, retry: retryCategories } = useEventCategories(eventId, accountId);
   const [categoryId, setCategoryId] = useState("");
@@ -104,13 +117,6 @@ function EventExpenses({ eventId, accountId }: { eventId: string; accountId: str
     setSummaryFilter(next);
   };
 
-  const clearVendorFilter = () => {
-    setParams((current) => {
-      const next = new URLSearchParams(current);
-      next.delete("vendorId");
-      return next;
-    }, { replace: true });
-  };
   const clearFilters = () => {
     clearTableFilters();
     clearVendorFilter();
@@ -126,7 +132,7 @@ function EventExpenses({ eventId, accountId }: { eventId: string; accountId: str
         (vendorNames.get(expense.vendorId ?? "") ?? "").toLowerCase().includes(query)) &&
       matchesExpenseSummary(expense, summaryFilter),
   );
-  if (expensesLoading) return <LoadingState label="Loading expenses..." />;
+  if (expensesLoading || (vendorId && vendorsLoading)) return <LoadingState label="Loading expenses..." />;
   if (expensesError) return <ErrorState message={expensesError instanceof Error ? expensesError.message : "Couldn\'t load expenses."} onRetry={reloadExpenses} />;
 
   return (
@@ -288,15 +294,10 @@ function EventExpenses({ eventId, accountId }: { eventId: string; accountId: str
             </tbody>
           </table>
         </div>
-        <div className="pagination">
+        <div className="expense-result-count">
           <span>
             Showing {rows.length} of {vendorExpenses.length} {vendorExpenses.length === 1 ? "expense" : "expenses"}
           </span>
-          <div>
-            <button>‹</button>
-            <button className="active">1</button>
-            <button>›</button>
-          </div>
         </div>
       </Card>
       {paying && <ExpensePaymentForm key={paying.id} expense={paying} onSave={savePayment} onClose={() => setPaying(null)} />}
