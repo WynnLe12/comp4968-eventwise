@@ -1058,7 +1058,7 @@ test("the existing switcher and profile show the selected event's name and actua
   assert.doesNotMatch(empty, /First event|Second event|Maya/);
 });
 
-test("profile disclosure dismisses on Escape and outside pointer, and preserves its deferred and sign-out actions", () => {
+test("profile disclosure offers sign-out and dismisses on Escape and outside pointer", () => {
   const hooks = mountHooks();
   const oldDocument = globalThis.document;
   const oldNode = globalThis.Node;
@@ -1096,9 +1096,7 @@ test("profile disclosure dismisses on Escape and outside pointer, and preserves 
     let opened = render();
     assert.equal(trigger(opened).props["aria-expanded"], true);
     assert.equal(trigger(opened).props["aria-controls"], menu(opened).props.id);
-    const markup = renderToStaticMarkup(opened);
-    assert.match(markup, /Account settings/);
-    assert.doesNotMatch(markup, /Event settings/);
+    assert.equal(React.Children.only(menu(opened).props.children).props.children, "Sign out");
     handlers.get("pointerdown")({ target: inside });
     assert.ok(menu(render()));
     handlers.get("keydown")({ key: "Escape" });

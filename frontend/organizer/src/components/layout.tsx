@@ -158,7 +158,6 @@ export function Topbar({
           </button>
           {profileOpen && (
             <div className="profile-menu" id={profileId}>
-              <button type="button">Account settings</button>
               <button type="button" onClick={exit}>Sign out</button>
             </div>
           )}
