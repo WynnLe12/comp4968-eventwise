@@ -1,12 +1,14 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Hub } from "aws-amplify/utils";
 import { EventSessionError, listEvents, type DeleteEventResult, type OrganizerEvent } from "./services/eventApi";
+import { isInvalidAuthSession } from "../auth/services/authService";
 
 import { EditEventModal } from "./components/EditEventModal";
 import { useEventDetails } from "./hooks/useEventDetails";
 
 type EventState = { userId: string | null; events: OrganizerEvent[]; selectedId: string | null; status: "loading" | "ready" | "empty" | "error"; error: string };
 const initialState: EventState = { userId: null, events: [], selectedId: null, status: "loading", error: "" };
+const refreshWarning = "We couldn't refresh your events. Some information may be out of date.";
 
 const selectedEventKey = (userId: string) => `eventwise:selected-event:${userId}`;
 
@@ -30,8 +32,9 @@ export function rememberSelectedEvent(userId: string, eventId: string | null) {
   }
 }
 
-export function useEventList(onSessionExpired: () => void) {
+export function useEventList(onSessionExpired: () => void, accountId?: string) {
   const [state, setState] = useState<EventState>(initialState);
+  const [refreshing, setRefreshing] = useState(false);
   const selection = useRef<{ userId: string; id: string | null } | null>(null);
   const version = useRef(0);
   const sessionExpired = useRef(onSessionExpired);
@@ -39,33 +42,28 @@ export function useEventList(onSessionExpired: () => void) {
   const clear = useCallback(() => {
     ++version.current;
     pending.current?.abort();
+    pending.current = null;
     selection.current = null;
-    setState({ ...initialState, status: "empty" });
+    setRefreshing(false);
+    setState(initialState);
   }, []);
   const refresh = useCallback(async (
     preferred?: { userId: string; id: string },
-    background = false
+    _background = false,
   ): Promise<boolean> => {
+    if (pending.current && !preferred) return false;
     const current = ++version.current;
     pending.current?.abort();
     const controller = new AbortController();
     pending.current = controller;
+    setRefreshing(true);
 
-    // Background refresh preserves the current event and open forms.
-    // Manual refresh keeps Wynn's original loading behavior.
-    if (background) {
-      setState((previous) =>
-        previous.status === "ready"
-          ? previous
-          : { ...previous, status: "loading", error: "" }
-      );
-    } else {
-      setState(initialState);
-    }
+    setState(previous => previous.status === "ready" ? previous : { ...previous, status: "loading", error: "" });
 
     try {
       const result = await listEvents(controller.signal);
       if (current !== version.current) return false;
+      if (accountId && result.userId !== accountId) throw new EventSessionError("Your account changed. Please reload your events.");
       const preferredId = preferred?.userId === result.userId ? preferred.id : null;
       const previousId = preferredId ?? (selection.current?.userId === result.userId ? selection.current.id : null) ?? readSelectedEvent(result.userId);
       const id = result.events.find((event) => event.event_id === previousId)?.event_id ?? result.events[0]?.event_id ?? null;
@@ -75,19 +73,31 @@ export function useEventList(onSessionExpired: () => void) {
       return !preferred || (preferred.userId === result.userId && id === preferred.id);
     } catch (error) {
       if (current !== version.current) return false;
-      selection.current = null;
-      setState({
-        ...initialState, status: "error", error: error instanceof EventSessionError
-          ? error.message : "Unable to load your events. Please try again."
-      });
-      if (error instanceof EventSessionError) sessionExpired.current();
+      if (error instanceof EventSessionError && !error.unavailable) {
+        selection.current = null;
+        setState({ ...initialState, status: "error", error: error.message });
+        sessionExpired.current();
+      } else {
+        setState(previous => previous.status === "ready"
+          ? { ...previous, error: refreshWarning }
+          : { ...initialState, status: "error", error: "We couldn't load your events. Please try again." });
+      }
       return false;
+    } finally {
+      if (current === version.current) {
+        pending.current = null;
+        setRefreshing(false);
+      }
     }
-  }, []);
+  }, [accountId]);
   useEffect(() => {
     const reload = () => { void refresh(); };
     const unsubscribe = Hub.listen("auth", ({ payload }) => {
-      if (payload.event === "signedOut" || payload.event === "tokenRefresh_failure") clear();
+      if (payload.event === "signedOut") clear();
+      if (payload.event === "tokenRefresh_failure") {
+        if (isInvalidAuthSession(payload.data?.error)) clear();
+        else setState(previous => previous.status === "ready" ? { ...previous, error: refreshWarning } : previous);
+      }
       if (payload.event === "signedIn") { clear(); reload(); }
     });
     const refreshOnFocus = () => {
@@ -99,6 +109,7 @@ export function useEventList(onSessionExpired: () => void) {
     return () => {
       ++version.current;
       pending.current?.abort();
+      pending.current = null;
       selection.current = null;
       unsubscribe();
       window.removeEventListener("focus", refreshOnFocus);
@@ -117,6 +128,8 @@ export function useEventList(onSessionExpired: () => void) {
     if (selection.current?.userId !== result.userId) return false;
     ++version.current;
     pending.current?.abort();
+    pending.current = null;
+    setRefreshing(false);
     const id = selection.current.id === result.eventId ? null : selection.current.id;
     selection.current = { userId: result.userId, id };
     rememberSelectedEvent(result.userId, id);
@@ -127,15 +140,24 @@ export function useEventList(onSessionExpired: () => void) {
     });
     return true;
   }, []);
-  return { isCurrentEvent, removeEvent, expireSession: () => sessionExpired.current(), ...state, selectedEvent: state.events.find((event) => event.event_id === state.selectedId) ?? null, selectEvent, refresh };
+  const expireSession = useCallback(() => sessionExpired.current(), []);
+  const hideEvent = useCallback((id: string) => {
+    if (selection.current?.id === id) selection.current.id = null;
+    setState(previous => ({ ...previous, events: previous.events.filter(event => event.event_id !== id) }));
+  }, []);
+  return { isCurrentEvent, removeEvent, expireSession, hideEvent, ...state, refreshing, selectedEvent: state.events.find((event) => event.event_id === state.selectedId) ?? null, selectEvent, refresh };
 }
 
 const EventsContext = createContext<(ReturnType<typeof useEventList> & ReturnType<typeof useEventDetails> & { openCreate: () => void; openEdit: () => void }) | null>(null);
-export function EventsProvider({ children, onSessionExpired, onCreate, onEdit, onDeleted }: { children: ReactNode; onSessionExpired: () => void; onCreate: () => void; onEdit?: () => void; onDeleted?: () => void }) {
-  const events = useEventList(onSessionExpired);
+export function EventsProvider({ children, onSessionExpired, onCreate, onEdit, onDeleted, accountId }: { children: ReactNode; onSessionExpired: () => void; onCreate: () => void; onEdit?: () => void; onDeleted?: () => void; accountId?: string }) {
+  const events = useEventList(onSessionExpired, accountId);
   const details = useEventDetails(events.selectedId, events.userId, onSessionExpired);
+  const denied = [401, 403, 404, 409].includes(details.detailsErrorStatus ?? 0);
+  const accessibleEvents = denied ? events.events.filter(event => event.event_id !== events.selectedId) : events.events;
+  const { selectedId, hideEvent } = events;
+  useEffect(() => { if (denied && selectedId) hideEvent(selectedId); }, [denied, selectedId, hideEvent]);
   const [editing, setEditing] = useState<{ userId: string; event: OrganizerEvent } | null>(null);
-  const visible = editing && events.isCurrentEvent(editing.userId, editing.event.event_id)
+  const visible = !denied && editing && events.isCurrentEvent(editing.userId, editing.event.event_id)
     && (!details.eventDetails || details.eventDetails.role === "OWNER");
   useEffect(() => { if (editing && !visible) setEditing(null); }, [editing, visible]);
   const openEdit = () => {
@@ -144,7 +166,9 @@ export function EventsProvider({ children, onSessionExpired, onCreate, onEdit, o
       setEditing({ userId: events.userId, event: details.eventDetails });
     }
   };
-  return <EventsContext.Provider value={{ ...events, ...details, openCreate: () => { setEditing(null); onCreate(); }, openEdit }}>
+  return <EventsContext.Provider value={{ ...events, ...details, events: accessibleEvents,
+    ...(denied ? { selectedEvent: null, selectedId: null } : {}),
+    openCreate: () => { setEditing(null); onCreate(); }, openEdit }}>
     {children}
     {editing && visible && <EditEventModal
       key={`${editing.userId}/${editing.event.event_id}`} event={editing.event} userId={editing.userId}

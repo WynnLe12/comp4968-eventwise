@@ -52,6 +52,13 @@ export const pageTitles: Record<Exclude<Page, "dashboard">, [string, string]> = 
 
 export const pagePath = (page: Page) => `/app/${page}`;
 
+export function workspaceDestination(value: unknown): string {
+  const dashboard = pagePath("dashboard");
+  if (typeof value !== "string" || /[\\\s\u0000-\u001f\u007f]/.test(value)) return dashboard;
+  const path = value.split(/[?#]/, 1)[0].toLowerCase().replace(/\/+$/, "");
+  return navGroups.some(group => group.items.some(item => pagePath(item.id) === path)) ? value : dashboard;
+}
+
 /**
  * Public guest pages opened from a shared link or QR code. They render without
  * signing in, so App skips the organizer session check for them.

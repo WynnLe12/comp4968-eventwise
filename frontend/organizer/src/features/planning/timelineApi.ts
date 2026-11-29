@@ -26,14 +26,24 @@ export interface UpdateResult {
 
 const friendly: Record<string, string> = {
   FORBIDDEN: "You no longer have access to this event.",
-  NOT_FOUND: "This activity was already removed. The timeline has been refreshed.",
-  VERSION_CONFLICT: "Someone else just changed this activity. The timeline has been refreshed; please make your change again.",
+  NOT_FOUND: "This activity is no longer available. Review the updated timeline.",
+  VERSION_CONFLICT: "Someone else changed this activity. Review the timeline before editing again.",
   TIMELINE_FULL: "This event already has 100 activities, the most a timeline can hold.",
   VALIDATION_ERROR: "Check the highlighted fields.",
   EMAIL_NOT_VERIFIED: "Verify your email address in your account before turning on timeline emails.",
 };
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+const validationMessages: Record<string, string> = {
+  title: "Enter an activity name of 120 characters or fewer.",
+  place: "Use 160 characters or fewer for the location.",
+  notes: "Use 500 characters or fewer for the notes.",
+  startsAt: "Check the activity's date and start time.",
+  endsAt: "Choose an end time after the start time.",
+  visibility: "Choose who can see this activity.",
+  reminderMinutes: "Choose a reminder that gives people enough notice.",
+};
+
+async function request<T>(path: string, init: RequestInit = {}, expectNoContent = false): Promise<T> {
   const { token } = await authenticatedEventRequest();
   let response: Response;
   try {
@@ -46,18 +56,24 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     });
   } catch (error) {
     if (error instanceof DOMException && error.name === "AbortError") throw error;
-    throw new TimelineApiError("We couldn't reach the server. Check your connection and try again.", 0, "NETWORK");
+    throw new TimelineApiError("We couldn't connect. Check your connection and try again.", 0, "NETWORK");
   }
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => null);
-  if (response.ok) return body as T;
+  if (response.ok) {
+    if (expectNoContent) throw new TimelineApiError("We couldn't confirm whether the activity was deleted.", 0, "INVALID_RESPONSE");
+    return body as T;
+  }
   if (response.status === 401) throw new EventSessionError("Your session has expired. Please sign in again.");
   const code: string = typeof body?.error?.code === "string" ? body.error.code : "ERROR";
+  const fields = code === "VALIDATION_ERROR" && body?.error?.fields && typeof body.error.fields === "object"
+    ? Object.fromEntries(Object.keys(body.error.fields).filter(field => Object.hasOwn(validationMessages, field))
+      .map(field => [field, validationMessages[field]])) : {};
   throw new TimelineApiError(
-    friendly[code] ?? "Something went wrong. Please try again.",
+    Object.hasOwn(friendly, code) ? friendly[code] : "Something went wrong. Please try again.",
     response.status,
     code,
-    body?.error?.fields ?? {},
+    fields,
   );
 }
 
@@ -89,7 +105,7 @@ export function updateTimelineItem(
 }
 
 export async function deleteTimelineItem(eventId: string, itemId: string, notify: boolean): Promise<void> {
-  await request<void>(`${base(eventId)}/${encodeURIComponent(itemId)}${notify ? "?notify=true" : ""}`, { method: "DELETE" });
+  await request<void>(`${base(eventId)}/${encodeURIComponent(itemId)}${notify ? "?notify=true" : ""}`, { method: "DELETE" }, true);
 }
 
 // --- Guest sharing ------------------------------------------------------------------

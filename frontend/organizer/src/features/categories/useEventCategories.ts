@@ -14,7 +14,7 @@ export function useEventCategories(eventId: string | null, accountId: string) {
   useEffect(() => {
     let active = true;
     if (!eventId || !accountId) return;
-    fetchBudgetCategories(eventId).then(result => {
+    fetchBudgetCategories(eventId, accountId).then(result => {
       const ids = new Set<string>();
       if (result.eventId !== eventId || !Array.isArray(result.categories) ||
           result.categories.some(category => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Hub } from "aws-amplify/utils";
+import { isInvalidAuthSession } from "../../auth/services/authService";
 import { createEvent, EventCreateError, EventSessionError, EventValidationError, type CreateEventResult } from "../services/eventApi";
 
 export interface CreateEventCallbacks {
@@ -21,7 +22,8 @@ export function useCreateEvent(options: CreateEventCallbacks) {
   useEffect(() => { callbacks.current = options; }, [options]);
   useEffect(() => {
     const unsubscribe = Hub.listen("auth", ({ payload }) => {
-      if (["signedIn", "signedOut", "tokenRefresh_failure"].includes(payload.event)) {
+      if (payload.event === "signedIn" || payload.event === "signedOut" ||
+          (payload.event === "tokenRefresh_failure" && isInvalidAuthSession(payload.data?.error))) {
         ++version.current;
         controller.current?.abort();
         callbacks.current.onClose();
@@ -51,7 +53,7 @@ export function useCreateEvent(options: CreateEventCallbacks) {
       callbacks.current.onComplete();
     } catch (failure) {
       if (current !== version.current) return;
-      if (failure instanceof EventSessionError) callbacks.current.onSessionExpired();
+      if (failure instanceof EventSessionError && !failure.unavailable) callbacks.current.onSessionExpired();
       if (failure instanceof EventCreateError && failure.fieldErrors && Object.values(failure.fieldErrors).some(Boolean)) return failure.fieldErrors;
       setError(failure instanceof EventValidationError || failure instanceof EventCreateError || failure instanceof EventSessionError
         ? failure.message : "Unable to complete the request. Check your connection and event list before retrying.");

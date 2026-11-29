@@ -1,5 +1,5 @@
 import { apiUrl } from "../../../services/apiConfig";
-import { getCurrentUser, requireAuthSession } from "../../auth/services/authService";
+import { getCurrentUser, isInvalidAuthSession, requireAuthSession } from "../../auth/services/authService";
 import { apiFieldErrors, eventDateError, type EventFieldErrors } from "../utils/eventFormValidation";
 
 export interface OrganizerEvent {
@@ -14,15 +14,20 @@ export interface OrganizerEvent {
   role: "OWNER" | "CO_PLANNER";
 }
 
-export class EventSessionError extends Error {}
+export class EventSessionError extends Error {
+  constructor(message: string, readonly unavailable = false) { super(message); }
+}
 export class EventDetailsError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
+function throwSessionError(error: unknown): never {
+  if (isInvalidAuthSession(error)) throw new EventSessionError("Your session has expired. Please sign in again.");
+  throw new EventSessionError("We couldn't check your sign-in. Check your connection and try again.", true);
+}
+
 export async function authenticatedEventRequest() {
-  let identity: Awaited<ReturnType<typeof requireAuthSession>>;
-  try { identity = await requireAuthSession(); }
-  catch { throw new EventSessionError("Your session has expired. Please sign in again."); }
+  const identity = await requireAuthSession().catch(throwSessionError);
   const token = identity.session.tokens?.accessToken;
   if (!token) throw new EventSessionError("Please sign in again.");
   return { ...identity, token };
@@ -131,8 +136,8 @@ export async function listEvents(signal?: AbortSignal): Promise<{ userId: string
   if (!response.ok) throw new Error("Unable to load your events. Please try again.");
   const events = parseEvents(await response.json());
   // Discard data if the account changed while the request was in flight.
-  const current = await getCurrentUser().catch(() => { throw new EventSessionError("Please sign in again."); });
-  if (current.userId !== identity.user.userId) throw new Error("Your account changed. Please reload your events.");
+  const current = await getCurrentUser().catch(throwSessionError);
+  if (current.userId !== identity.user.userId) throw new EventSessionError("Your account changed. Please reload your events.");
   return { userId: current.userId, events };
 }
 
@@ -152,7 +157,7 @@ export async function getEventDetails(eventId: string, signal?: AbortSignal): Pr
   // GET by ID returns a single event with the requesting user's membership role.
   const event = parseEvents([await response.json()])[0];
   if (event.event_id !== id) throw new EventDetailsError(502, "Unable to load event details. Please try again.");
-  const current = await getCurrentUser().catch(() => { throw new EventSessionError("Please sign in again."); });
+  const current = await getCurrentUser().catch(throwSessionError);
   if (current.userId !== identity.user.userId) throw new EventDetailsError(409, "Your account changed. Please reload your events.");
   return { userId: current.userId, event };
 }

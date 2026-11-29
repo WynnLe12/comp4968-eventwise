@@ -1,10 +1,11 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Badge, Button, Card, Icon } from "../../components/ui";
 import { EmptyState, ErrorState, LoadingState, PageHeader } from "../../components/page";
 import { useResource } from "../../hooks/useResource";
 import { useEvents } from "../events/EventsContext";
 import {
   isRsvpStatus,
+  GuestApiError,
   listGuests,
   RSVP_LABELS,
   RSVP_STATUSES,
@@ -54,29 +55,69 @@ const initials = (name: string) =>
     .join("");
 
 function errorText(error: unknown) {
-  return error instanceof Error && error.message ? error.message : "Unable to load your guest list.";
+  return error instanceof GuestApiError ? error.message : "We couldn't load your guest list. Please try again.";
 }
 
-export function Guests({
+const retainGuests = (error: unknown) => error instanceof GuestApiError && (error.status === 0 || error.status >= 500);
+
+type GuestToast = (message: string, tone?: "success" | "error") => void;
+
+export function Guests({ onToast }: { onToast: GuestToast }) {
+  const { selectedId, userId, status } = useEvents();
+  if (!selectedId || !userId) return <>
+    <PageHeader page="guests" />
+    {status === "loading" ? <LoadingState label="Loading your events..." /> :
+      <EmptyState title="Select an event" message="Choose an event in the sidebar to see its guest list." icon="calendar" />}
+  </>;
+  return <EventGuests key={JSON.stringify([userId, selectedId])} eventId={selectedId} onToast={onToast} />;
+}
+
+function EventGuests({
+  eventId,
   onToast,
 }: {
-  onToast: (message: string, tone?: "success" | "error") => void;
+  eventId: string;
+  onToast: GuestToast;
 }) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
-  const { selectedEvent, status: eventsStatus } = useEvents();
-  // The event chosen in the sidebar switcher. Changing it reloads the guest list for that event.
-  const eventId = selectedEvent?.event_id ?? null;
-
-  const loadGuests = useCallback(
-    () => (eventId ? listGuests(eventId) : Promise.resolve<GuestRecord[]>([])),
-    [eventId],
-  );
-  const { data, loading, error, reload } = useResource(loadGuests);
+  const { userId, expireSession, reloadDetails, isCurrentEvent } = useEvents();
+  const accessRevision = useRef(0);
+  const loadGuests = useCallback(async () => {
+    const revision = accessRevision.current;
+    const guests = await listGuests(eventId);
+    if (revision === accessRevision.current) setAccessError("");
+    return guests;
+  }, [eventId]);
+  const { data, loading, error, reload } = useResource(loadGuests, retainGuests);
   const guests = useMemo(() => data ?? [], [data]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const editingGuest = editingId ? guests.find((g) => g.guestId === editingId) : undefined;
   const [adding, setAdding] = useState(false);
+  const [accessError, setAccessError] = useState("");
+
+  const handleAccessError = useCallback((status: number) => {
+    if ((status !== 401 && status !== 403) || !userId || !isCurrentEvent(userId, eventId)) return;
+    accessRevision.current++;
+    setAdding(false);
+    setEditingId(null);
+    if (status === 401) {
+      setAccessError("Your session has expired. Please sign in again.");
+      expireSession();
+    } else {
+      setAccessError("You no longer have access to this guest list.");
+      reloadDetails();
+    }
+  }, [eventId, userId, isCurrentEvent, expireSession, reloadDetails]);
+
+  useEffect(() => {
+    if (error instanceof GuestApiError) handleAccessError(error.status);
+  }, [error, handleAccessError]);
+
+  function refreshGuests() {
+    if (loading) return;
+    reload();
+  }
 
   const openAdd = () => setAdding(true);
   const addModal =
@@ -84,7 +125,10 @@ export function Guests({
       <AddGuestModal
         eventId={eventId}
         onClose={() => setAdding(false)}
+        onReview={() => { setAdding(false); refreshGuests(); }}
+        onAccessError={handleAccessError}
         onAdded={(name) => {
+          if (!userId || !isCurrentEvent(userId, eventId)) return;
           setAdding(false);
           onToast(name ? `${name} added to your guest list` : "Guest added");
           reload(); // Show the guest as the backend stored it.
@@ -96,23 +140,7 @@ export function Guests({
   // to the total.
   const counts = useMemo(() => peopleByStatus(guests, RSVP_STATUSES), [guests]);
 
-  if (!eventId)
-    return (
-      <>
-        <PageHeader page="guests" />
-        {eventsStatus === "loading" ? (
-          <LoadingState label="Loading your events..." />
-        ) : (
-          <EmptyState
-            title="Select an event"
-            message="Choose an event in the sidebar to see its guest list."
-            icon="calendar"
-          />
-        )}
-      </>
-    );
-
-  if (loading)
+  if (loading && (!data || accessError))
     return (
       <>
         <PageHeader page="guests" />
@@ -120,18 +148,24 @@ export function Guests({
       </>
     );
 
-  if (error)
+  if (accessError || (error && !data))
     return (
       <>
         <PageHeader page="guests" />
-        <ErrorState message={errorText(error)} onRetry={reload} />
+        <ErrorState message={accessError || errorText(error)} onRetry={refreshGuests} />
       </>
     );
+
+  const warning = (Boolean(error) || loading) && <div className="inline-warning" role="status">
+    <span>{loading ? "Refreshing your guest list..." : "We couldn't refresh your guest list. It may be out of date."}</span>
+    <Button variant="secondary" disabled={loading} onClick={refreshGuests}>Refresh guest list</Button>
+  </div>;
 
   if (!guests.length)
     return (
       <>
         <PageHeader page="guests" />
+        {warning}
         <EmptyState
           title="Your guest list is ready to grow"
           message="Add guests one by one to begin collecting RSVPs."
@@ -164,6 +198,7 @@ export function Guests({
           </Button>
         }
       />
+      {warning}
       <div className="guest-summary">
         <div>
           <b>{counts.ACCEPTED}</b>
@@ -297,12 +332,16 @@ export function Guests({
           guest={editingGuest}
           eventId={eventId}
           onClose={() => setEditingId(null)}
+          onReview={() => { setEditingId(null); refreshGuests(); }}
+          onAccessError={handleAccessError}
           onDeleted={(name) => {
+            if (!userId || !isCurrentEvent(userId, eventId)) return;
             setEditingId(null);
             onToast(`${name} removed from your guest list`);
             reload(); // Show the list as the backend now has it.
           }}
           onSaved={(name) => {
+            if (!userId || !isCurrentEvent(userId, eventId)) return;
             setEditingId(null);
             onToast(name ? `${name}'s details saved` : "Guest details saved");
             reload(); // Show the guest as the backend now has it.

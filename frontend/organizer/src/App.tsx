@@ -1,18 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Hub } from "aws-amplify/utils";
-import { authErrorMessage, inspectAuthSession, isInvalidAuthSession, requireAuthSession, signOut as cognitoSignOut } from "./features/auth/services/authService";
+import { inspectAuthSession, isInvalidAuthSession, requireAuthSession, signOut as cognitoSignOut } from "./features/auth/services/authService";
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Sidebar, Topbar } from "./components/layout";
-import { LoadingState } from "./components/page";
+import { ErrorState, LoadingState } from "./components/page";
 import { PublicApp } from "./features/auth/PublicPage";
 import { EventsProvider, useEvents } from "./features/events/EventsContext";
 import { EventWorkspace } from "./features/events/EventWorkspace";
 import { CreateEventModal } from "./features/events/components/CreateEventModal";
 import { AcceptInvitation, invitationAcceptancePath } from "./features/collaboration/AcceptInvitation";
-import { isPublicGuestPage, pagePath } from "./routes/navigation";
+import { isPublicGuestPage, pagePath, workspaceDestination } from "./routes/navigation";
 import type { Page, PublicPage } from "./types";
 
-type ToastTone = "success" | "error";
+type ToastTone = "success" | "warning" | "error";
 
 const named = <K extends string, P extends object>(load: () => Promise<Record<K, React.ComponentType<P>>>, key: K) =>
   lazy(() => load().then((module) => ({ default: module[key] })));
@@ -49,11 +49,13 @@ function PublicRoute({ page, authenticated, onAuthenticated }: {
   onAuthenticated: () => void;
 }) {
   const navigate = useNavigate();
-  if (authenticated && page !== "landing") return <Navigate to="/app/dashboard" replace />;
+  const { state } = useLocation();
+  const destination = workspaceDestination(state?.returnTo);
+  if (authenticated && page !== "landing") return <Navigate to={destination} replace />;
   return (
     <PublicApp
       page={page}
-      setPage={(nextPage) => navigate(publicPaths[nextPage])}
+      setPage={(nextPage) => navigate(publicPaths[nextPage], nextPage === "landing" ? undefined : { state: { returnTo: destination } })}
       enterApp={onAuthenticated}
     />
   );
@@ -72,7 +74,7 @@ function WorkspaceCreateEvent({ open, onClose }: { open: boolean; onClose: () =>
     }} />;
 }
 
-function WorkspaceLayout({ onSignOut, onSessionExpired, onEventDeleted }: { onSignOut: () => void; onSessionExpired: () => void; onEventDeleted: () => void }) {
+function WorkspaceLayout({ accountId, onSignOut, onSessionExpired, onEventDeleted }: { accountId: string; onSignOut: () => void; onSessionExpired: () => void; onEventDeleted: () => void }) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const openCreate = useCallback(() => setCreateOpen(true), []);
@@ -80,7 +82,7 @@ function WorkspaceLayout({ onSignOut, onSessionExpired, onEventDeleted }: { onSi
   const navigate = useNavigate();
 
   return (
-    <EventsProvider onSessionExpired={onSessionExpired} onCreate={openCreate} onEdit={closeCreate}
+    <EventsProvider accountId={accountId} onSessionExpired={onSessionExpired} onCreate={openCreate} onEdit={closeCreate}
       onDeleted={() => { closeCreate(); navigate("/app/events"); onEventDeleted(); }}>
       <div className="app-shell">
         <Sidebar open={sidebarOpen} close={() => setSidebarOpen(false)} />
@@ -101,15 +103,18 @@ function WorkspaceLayout({ onSignOut, onSessionExpired, onEventDeleted }: { onSi
 }
 
 export default function App() {
-  const [authenticated, setAuthenticated] = useState(false);
+  const [authenticatedUser, setAuthenticatedUser] = useState<string | null>(null);
+  const authenticated = authenticatedUser !== null;
   const [checkingSession, setCheckingSession] = useState(true);
+  const [sessionUnavailable, setSessionUnavailable] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const sessionVersion = useRef(0);
   const signOutPending = useRef(false);
-  const [toast, setToast] = useState<{ message: string; tone: ToastTone } | null>(null);
+  const [toast, setToast] = useState<{ message: string; tone: ToastTone; accountId?: string | null } | null>(null);
   const toastTimer = useRef<number | undefined>(undefined);
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search, hash, state: routeState } = useLocation();
+  const returnTo = workspaceDestination(pathname + (search ?? "") + (hash ?? ""));
   // Guest gallery and guest timeline links work without signing in.
   const publicGuestPage = isPublicGuestPage(pathname);
   const go = (page: Page) => navigate(pagePath(page));
@@ -118,7 +123,9 @@ export default function App() {
     if (signOutPending.current) return;
     const checkedVersion = sessionVersion.current;
     const session = await inspectAuthSession();
-    if (session.status !== "invalid" || checkedVersion !== sessionVersion.current || signOutPending.current) return;
+    if (checkedVersion !== sessionVersion.current || signOutPending.current) return;
+    if (session.status === "active") { setAuthenticatedUser(session.userId); return; }
+    if (session.status !== "invalid") return;
     signOutPending.current = true;
     ++sessionVersion.current;
     setSigningOut(true);
@@ -129,18 +136,19 @@ export default function App() {
       setToast({ message: "Your session is unavailable. Please sign in again.", tone: "error" });
     } finally {
       signOutPending.current = false;
-      setAuthenticated(false);
+      setAuthenticatedUser(null);
+      setSessionUnavailable(false);
       setCheckingSession(false);
       setSigningOut(false);
-      navigate("/login", { replace: true });
+      navigate("/login", { replace: true, state: { returnTo } });
     }
-  }, [navigate]);
+  }, [navigate, returnTo]);
 
   const notify = useCallback((message: string, tone: ToastTone = "success") => {
-    setToast({ message, tone });
+    setToast({ message, tone, accountId: authenticatedUser });
     window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(null), tone === "error" ? 4500 : 2600);
-  }, []);
+    toastTimer.current = window.setTimeout(() => setToast(null), tone === "success" ? 2600 : 6000);
+  }, [authenticatedUser]);
 
   useEffect(() => () => window.clearTimeout(toastTimer.current), []);
 
@@ -149,7 +157,8 @@ export default function App() {
     const version = ++sessionVersion.current;
     const session = await inspectAuthSession();
     if (version !== sessionVersion.current) return;
-    if (session.status !== "unavailable") setAuthenticated(session.status === "active");
+    setSessionUnavailable(session.status === "unavailable");
+    if (session.status !== "unavailable") setAuthenticatedUser(session.status === "active" ? session.userId : null);
     setCheckingSession(false);
   }, []);
 
@@ -161,9 +170,11 @@ export default function App() {
       if (payload.event === "signedOut" ||
           (payload.event === "tokenRefresh_failure" && isInvalidAuthSession(payload.data?.error))) {
         ++sessionVersion.current;
-        setAuthenticated(false);
+        setAuthenticatedUser(null);
+        setSessionUnavailable(false);
         setCheckingSession(false);
       } else if (payload.event === "signedIn") {
+        setAuthenticatedUser(null);
         refresh();
       }
     });
@@ -181,16 +192,19 @@ export default function App() {
     if (signOutPending.current) return;
     const version = ++sessionVersion.current;
     try {
-      await requireAuthSession();
+      const { user } = await requireAuthSession();
       if (version !== sessionVersion.current) return;
-      setAuthenticated(true);
+      setAuthenticatedUser(user.userId);
+      setSessionUnavailable(false);
       setCheckingSession(false);
-      navigate("/app/dashboard");
-    } catch {
+      navigate(workspaceDestination(routeState?.returnTo), { replace: true });
+    } catch (error) {
       if (version !== sessionVersion.current) return;
-      setAuthenticated(false);
+      if (isInvalidAuthSession(error)) setAuthenticatedUser(null);
+      else notify("We couldn't check your sign-in. Check your connection and try again.", "error");
+      setSessionUnavailable(false);
       setCheckingSession(false);
-      navigate("/login");
+      if (pathname !== "/login") navigate("/login", { state: { returnTo: workspaceDestination(routeState?.returnTo) } });
     }
   };
 
@@ -201,11 +215,11 @@ export default function App() {
     setSigningOut(true);
     try {
       await cognitoSignOut();
-      setAuthenticated(false);
+      setAuthenticatedUser(null);
       setToast(null);
       if (destination) navigate(destination);
-    } catch (error) {
-      setToast({ message: `Sign out failed. ${authErrorMessage(error)}`, tone: "error" });
+    } catch {
+      notify("We couldn't sign you out. Please try again.", "error");
     } finally {
       signOutPending.current = false;
       setSigningOut(false);
@@ -214,7 +228,7 @@ export default function App() {
   };
 
   if ((checkingSession || signingOut) && !publicGuestPage && pathname !== invitationAcceptancePath) {
-    return <LoadingState label={signingOut ? "Signing out?" : "Checking your session?"} />;
+    return <LoadingState label={signingOut ? "Signing out..." : "Checking your sign-in..."} />;
   }
 
   const workspacePages: Record<Page, React.ReactNode> = {
@@ -262,8 +276,12 @@ export default function App() {
         <Route
           path="/app"
           element={
-            authenticated ? <WorkspaceLayout onSignOut={() => void signOut("/")} onSessionExpired={onEventSessionExpired}
-              onEventDeleted={() => notify("Event deleted successfully.")} /> : <Navigate to="/login" replace />
+            authenticatedUser ? <WorkspaceLayout key={authenticatedUser} accountId={authenticatedUser}
+              onSignOut={() => void signOut("/")} onSessionExpired={onEventSessionExpired}
+              onEventDeleted={() => notify("Event deleted successfully.")} />
+              : sessionUnavailable ? <ErrorState message="We couldn't check your sign-in. Check your connection and try again."
+                onRetry={() => { setCheckingSession(true); void refreshSession(); }} />
+              : <Navigate to="/login" replace state={{ returnTo }} />
           }
         >
           <Route index element={<Navigate to="dashboard" replace />} />
@@ -275,12 +293,12 @@ export default function App() {
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
 
-      {toast && (
+      {toast && (toast.accountId === undefined || toast.accountId === authenticatedUser) && (
         <div
-          className={`toast${toast.tone === "error" ? " toast-error" : ""}`}
+          className={`toast${toast.tone === "success" ? "" : ` toast-${toast.tone}`}`}
           role={toast.tone === "error" ? "alert" : "status"}
         >
-          <span aria-hidden="true">{toast.tone === "error" ? "!" : "✓"}</span>
+          <span aria-hidden="true">{toast.tone === "success" ? "✓" : "!"}</span>
           {toast.message}
         </div>
       )}

@@ -19,6 +19,7 @@ function loadModule(path, imports, replacements = {}) {
       if (name.endsWith("/utils/eventFormValidation")) return loadModule("../src/features/events/utils/eventFormValidation.ts", {});
       if (name.endsWith("/hooks/useEventValidation")) return loadModule("../src/features/events/hooks/useEventValidation.ts", { react: imports.react });
       if (name.endsWith(".css")) return {};
+      if (name === "../../auth/services/authService") return authClassifier;
       if (name === "./DeleteEventDialog") return loadModule("../src/features/events/components/DeleteEventDialog.tsx", { "react/jsx-runtime": jsxRuntime, "../../../components/ui": imports["../../../components/ui"] });
     }
     assert.ok(name in imports, `Unexpected import: ${name}`);
@@ -26,6 +27,8 @@ function loadModule(path, imports, replacements = {}) {
   }, module, module.exports);
   return module.exports;
 }
+
+const authClassifier = { isInvalidAuthSession: error => ["NotAuthorizedException", "SessionExpiredError"].includes(error?.name) };
 
 const first = {
   event_id: "9007199254740993", template_id: null, name: "First event", event_date: "2028-02-29",
@@ -44,6 +47,7 @@ async function withApi(fetch, run, overrides = {}) {
       "../../auth/services/authService": {
         requireAuthSession: async () => identity,
         getCurrentUser: async () => identity.user,
+        ...authClassifier,
         ...overrides,
       },
     });
@@ -127,8 +131,8 @@ async function withListHook(run) {
   const requests = [];
   const refs = [];
   let refIndex = 0;
-  let state;
-  let initialized = false;
+  const states = [];
+  let stateIndex = 0;
   const effects = [];
   const callbacks = [];
   let effectIndex = 0;
@@ -153,8 +157,9 @@ async function withListHook(run) {
           return callbacks[index].callback;
         },
         useState: (initial) => {
-          if (!initialized) { state = initial; initialized = true; }
-          return [state, (next) => { state = typeof next === "function" ? next(state) : next; }];
+          const index = stateIndex++;
+          if (!(index in states)) states[index] = initial;
+          return [states[index], (next) => { states[index] = typeof next === "function" ? next(states[index]) : next; }];
         },
         useRef: (initial) => { const index = refIndex++; refs[index] ??= { current: initial }; return refs[index]; },
         useEffect: (callback, deps) => {
@@ -173,10 +178,12 @@ async function withListHook(run) {
         assert.equal(channel, "auth"); onAuth = listener; return () => { unsubscribed = true; };
       } } },
       "./components/EditEventModal": { EditEventModal: () => null },
+      "../auth/services/authService": authClassifier,
       "./hooks/useEventDetails": { useEventDetails: () => ({}) },
       "./services/eventApi": { EventSessionError, listEvents: (signal) => new Promise((resolve, reject) => requests.push({ resolve, reject, signal })) },
     });
     const render = () => {
+      stateIndex = 0;
       refIndex = 0;
       effectIndex = 0;
       callbackIndex = 0;
@@ -189,7 +196,7 @@ async function withListHook(run) {
     render();
     const cleanup = () => { for (const effect of effects) effect?.cleanup?.(); };
     const settle = () => new Promise((resolve) => setImmediate(resolve));
-    const auth = (event) => onAuth({ payload: { event } });
+    const auth = (event, error) => onAuth({ payload: { event, data: { error } } });
     try { await run({ render, requests, settle, auth, focus: () => focus(), cleanup, EventSessionError, expired: () => expired }); }
     finally { cleanup(); }
     assert.ok(unsubscribed);
@@ -210,7 +217,7 @@ test("event selection is shared, rejects foreign IDs, and survives refresh only 
     render().selectEvent("unrelated-event");
     assert.deepEqual(render().selectedEvent, second);
     const refresh = render().refresh();
-    assert.equal(render().selectedEvent, null);
+    assert.deepEqual(render().selectedEvent, second);
     requests[1].resolve({ userId: "user-a", events: [first, second] });
     await refresh;
     assert.deepEqual(render().selectedEvent, second);
@@ -273,8 +280,13 @@ test("logout, refresh failures, and unmount abort requests and ignore late respo
     requests[1].resolve({ userId: "new-user", events: [second] });
     await settle();
     assert.deepEqual(render().selectedEvent, second);
-    auth("tokenRefresh_failure");
+    auth("tokenRefresh_failure", new Error("offline"));
+    assert.deepEqual(render().events, [second]);
+    assert.match(render().error, /out of date/);
+    const rejected = new Error("expired"); rejected.name = "NotAuthorizedException";
+    auth("tokenRefresh_failure", rejected);
     assert.deepEqual(render().events, []);
+    assert.equal(render().status, "loading");
     focus();
     cleanup();
     assert.ok(requests[2].signal.aborted);
@@ -293,6 +305,28 @@ test("refresh removes an inaccessible selected event instead of retaining it", a
     requests[1].resolve({ userId: "user-a", events: [first] });
     await refresh;
     assert.deepEqual(render().selectedEvent, first);
+  });
+});
+
+test("a transient event-list outage preserves the selection and ignores duplicate refresh requests", async () => {
+  await withListHook(async ({ render, requests, settle, expired }) => {
+    requests[0].resolve({ userId: "user-a", events: [first, second] });
+    await settle();
+    render().selectEvent(second.event_id);
+    const retry = render().refresh();
+    void render().refresh();
+    assert.equal(requests.length, 2);
+    requests[1].reject(new Error("private network error"));
+    await retry;
+    assert.equal(render().status, "ready");
+    assert.deepEqual(render().selectedEvent, second);
+    assert.match(render().error, /out of date/);
+    assert.equal(expired(), 0);
+    const recovery = render().refresh();
+    requests[2].resolve({ userId: "user-a", events: [] });
+    await recovery;
+    assert.equal(render().status, "empty");
+    assert.equal(render().selectedEvent, null);
   });
 });
 
@@ -774,7 +808,7 @@ test("the App routes index, trailing-slash, and unknown paths while preserving s
     session = { status: "invalid" };
     await workspace().props.onSessionExpired();
     assert.equal(signOuts, 1);
-    assert.deepEqual(redirects, [["/login", { replace: true }]]);
+    assert.deepEqual(redirects, [["/login", { replace: true, state: { returnTo: "/app/coplanners" } }]]);
     assert.equal(workspace().type, Navigate);
   } finally {
     hooks.unmount();
@@ -1471,6 +1505,7 @@ async function withDetailsHook(run) {
       },
     },
     "aws-amplify/utils": { Hub: { listen: (_channel, listener) => { onAuth = listener; return () => {}; } } },
+    "../../auth/services/authService": authClassifier,
     "../services/eventApi": {
       EventSessionError, EventDetailsError,
       getEventDetails: (id, signal) => new Promise((resolve, reject) => requests.push({ id, signal, resolve, reject })),
@@ -1547,6 +1582,25 @@ test("detail authorization errors clear event data and support retry while 401 n
     await settle();
     assert.equal(render().eventDetails, null);
     assert.equal(expired(), 1);
+  });
+});
+
+test("event details retain the last valid result during outages but never restore it after a denial", async () => {
+  await withDetailsHook(async ({ render, requests, settle, EventDetailsError, auth }) => {
+    requests[0].resolve({ userId: "user-a", event: first }); await settle();
+    auth("tokenRefresh_failure");
+    assert.deepEqual(render().eventDetails, first);
+    render().reloadDetails(); render();
+    requests[1].reject(new Error("offline")); await settle();
+    assert.deepEqual(render().eventDetails, first);
+    assert.equal(render().detailsStatus, "error");
+    render().reloadDetails(); render();
+    requests[2].reject(new EventDetailsError(403, "Access revoked")); await settle();
+    assert.equal(render().eventDetails, null);
+    render().reloadDetails(); render();
+    requests[3].reject(new Error("still offline")); await settle();
+    assert.equal(render().eventDetails, null);
+    assert.equal(render().detailsErrorStatus, 403);
   });
 });
 

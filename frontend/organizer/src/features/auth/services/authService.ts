@@ -136,6 +136,6 @@ export function authErrorMessage(error: unknown): string {
     UserAlreadyAuthenticatedException: "You are already signed in. Use the landing page to open your dashboard.",
   };
   if (messages[name]) return messages[name];
-  if (authConfigurationError) return authConfigurationError;
+  if (authConfigurationError) return "Sign-in is temporarily unavailable. Try again later or contact support.";
   return "We could not complete that request. Please try again. If it continues, contact your organizer administrator.";
 }
