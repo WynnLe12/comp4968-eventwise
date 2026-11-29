@@ -232,31 +232,79 @@ export function Documents() {
     document: EventDocument,
     download: boolean,
   ) {
-    if (!eventId) return;
+    if (!eventId || openingId !== null) return;
 
     const requestEventId = eventId;
+
+    // Preview: reserve a new tab immediately when clicked.
+    // This avoids popup blockers after asynchronous requests.
+    const previewTab = !download
+      ? window.open("about:blank", "_blank")
+      : null;
+
+    if (previewTab) {
+      previewTab.opener = null;
+    }
 
     setOpeningId(document.documentId);
     setMessage(null);
 
     try {
+      if (!download && !previewTab) {
+        throw new Error(
+          "Preview was blocked. Please allow popups for EventWise."
+        );
+      }
+
+      // Get the temporary authorized S3 URL.
       const result = await getDocumentDownloadUrl(
         requestEventId,
         document.documentId,
       );
 
-      if (!isCurrentEvent(requestEventId)) return;
+      if (!isCurrentEvent(requestEventId)) {
+        previewTab?.close();
+        return;
+      }
 
-      // Use the temporary authorized S3 URL.
-      const link = window.document.createElement("a");
-      link.href = result.downloadUrl;
-      link.target = download ? "_self" : "_blank";
-      link.rel = "noopener noreferrer";
+      if (!download) {
+        // PDF and images open in the reserved new tab.
+        // DOCX preview depends on browser support.
+        previewTab!.location.replace(result.downloadUrl);
+        return;
+      }
 
-      window.document.body.appendChild(link);
-      link.click();
-      link.remove();
+      // Download all supported files as a Blob.
+      // This prevents PDFs/images from opening in the browser.
+      const response = await fetch(result.downloadUrl);
+
+      if (!response.ok) {
+        throw new Error(
+          `Download failed (${response.status}).`
+        );
+      }
+
+      const blob = await response.blob();
+      const objectUrl = URL.createObjectURL(blob);
+
+      try {
+        const link = window.document.createElement("a");
+        link.href = objectUrl;
+        link.download = result.document.filename;
+        link.style.display = "none";
+
+        window.document.body.appendChild(link);
+        link.click();
+        link.remove();
+      } finally {
+        // Avoid keeping the Blob in browser memory.
+        window.setTimeout(() => {
+          URL.revokeObjectURL(objectUrl);
+        }, 60000);
+      }
     } catch (error) {
+      previewTab?.close();
+
       if (isCurrentEvent(requestEventId)) {
         setMessage({
           type: "error",
