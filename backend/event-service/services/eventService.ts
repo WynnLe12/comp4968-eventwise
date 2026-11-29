@@ -1,19 +1,28 @@
-import { EventRepository, EventDeletionBlockedError, InvalidTemplateError, type EventInput, type EventRecord, type ListedEvent } from "../repositories/eventRepository";
+import { EventRepository, EventDeletionBlockedError, InvalidTemplateError, MemberRemovalBlockedError, type EventInput, type EventRecord, type ListedEvent } from "../repositories/eventRepository";
 import { localToday, validDate } from "../../shared/utils/dateOnly";
 import { GuestRepository } from "../../guest-service/repositories/guestRepository";
+import { normalizeProfileDisplayName } from "../../shared/auth/profileDisplayName";
 
 export class EventValidationError extends Error {}
 export class EventNotFoundError extends Error {}
 export class EventAccessDeniedError extends Error {}
 export class EventConflictError extends Error {}
 
-export function validateEventId(eventId: unknown): string {
+export interface EventMember {
+  member_id: string;
+  role: ListedEvent["role"];
+  joined_at: string;
+  is_self: boolean;
+  displayName: string;
+}
+
+export function validateEventId(eventId: unknown, field = "eventId"): string {
   if (typeof eventId !== "string" || !/^[0-9]+$/.test(eventId)) {
-    throw new EventValidationError("eventId must be a positive unsigned BIGINT");
+    throw new EventValidationError(`${field} must be a positive unsigned BIGINT`);
   }
   const normalized = eventId.replace(/^0+/, "");
   if (!normalized || normalized.length > 20 || BigInt(normalized) > 18446744073709551615n) {
-    throw new EventValidationError("eventId must be between 1 and 18446744073709551615");
+    throw new EventValidationError(`${field} must be between 1 and 18446744073709551615`);
   }
   return normalized;
 }
@@ -73,7 +82,7 @@ export function validateEventPatch(body: unknown, today = localToday()): Partial
 }
 
 export class EventService {
-  constructor(private readonly repository: Pick<EventRepository, "create"> & Partial<Pick<EventRepository, "list" | "getById" | "update" | "delete">> = new EventRepository(), private readonly today = localToday,
+  constructor(private readonly repository: Pick<EventRepository, "create"> & Partial<Pick<EventRepository, "list" | "getById" | "update" | "delete" | "listMembers" | "removeMember">> = new EventRepository(), private readonly today = localToday,
     private readonly guests: Pick<GuestRepository, "deleteAllForEvent"> = new GuestRepository()) {}
 
   async delete(eventId: string, cognitoSub: string): Promise<void> {
@@ -137,11 +146,45 @@ export class EventService {
     return this.repository.list(cognitoSub);
   }
 
-  async create(body: unknown, cognitoSub: string): Promise<EventRecord> {
+  async listMembers(eventId: string, cognitoSub: string): Promise<EventMember[]> {
+    if (!cognitoSub || cognitoSub.length > 128) throw new Error("Verified Cognito identity is required");
+    const id = validateEventId(eventId);
+    if (!this.repository.listMembers) throw new Error("Event member repository is not configured");
+    const members = await this.repository.listMembers(id, cognitoSub);
+    // An authorized roster contains at least the caller's own membership.
+    if (!members.length) throw new EventAccessDeniedError("You do not have access to this event");
+    return members.map(member => ({
+      member_id: member.member_id,
+      role: member.role,
+      joined_at: new Date(Number(member.joined_at_epoch) * 1000).toISOString(),
+      is_self: member.cognito_sub === cognitoSub,
+      displayName: normalizeProfileDisplayName(member.display_name) ?? (member.role === "OWNER" ? "Owner" : "Co-planner"),
+    }));
+  }
+
+  async removeMember(eventId: string, memberId: string, cognitoSub: string): Promise<void> {
+    if (!cognitoSub || cognitoSub.length > 128) throw new Error("Verified Cognito identity is required");
+    const event = validateEventId(eventId);
+    const member = validateEventId(memberId, "memberId");
+    if (!this.repository.removeMember) throw new Error("Event member removal repository is not configured");
+    try {
+      await this.repository.removeMember(event, member, cognitoSub);
+    } catch (error) {
+      if (!(error instanceof MemberRemovalBlockedError)) throw error;
+      switch (error.reason) {
+        case "forbidden": throw new EventAccessDeniedError("Only the event owner can remove co-planners");
+        case "missing": throw new EventNotFoundError("Member not found in this event");
+        case "owner": throw new EventConflictError("The event owner cannot be removed");
+        case "cross-event-task": throw new EventConflictError("This member is assigned to a task in another event and cannot be removed");
+      }
+    }
+  }
+
+  async create(body: unknown, cognitoSub: string, ownerDisplayName?: string): Promise<EventRecord> {
     if (!cognitoSub || cognitoSub.length > 128) throw new Error("Verified Cognito identity is required");
     const input = validateEventInput(body, this.today());
     try {
-      return await this.repository.create(input, cognitoSub);
+      return await this.repository.create(input, cognitoSub, normalizeProfileDisplayName(ownerDisplayName) ?? null);
     } catch (error) {
       if (error instanceof InvalidTemplateError) throw new EventValidationError(error.message);
       throw error;

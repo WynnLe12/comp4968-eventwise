@@ -1,5 +1,7 @@
 # Merge and TypeScript migration (2026-11-11)
 
+> **Historical record.** This records the November 2026 merge and migration. Later functionality and deployment status are outside this snapshot.
+
 ## Git and preservation
 
 - Source: `ai-implemented-frontend` at `ca7df93`.

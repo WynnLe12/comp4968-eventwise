@@ -1,9 +1,8 @@
 import type { ReactNode } from "react";
 import { pageTitles } from "../routes/navigation";
-import type { Page } from "../types";
 import { Card, Icon } from "./ui";
 
-export function PageHeader({ page, action }: { page: Page; action?: ReactNode }) {
+export function PageHeader({ page, action }: { page: keyof typeof pageTitles; action?: ReactNode }) {
   return (
     <div className="page-header">
       <div>

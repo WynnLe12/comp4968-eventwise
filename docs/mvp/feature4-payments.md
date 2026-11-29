@@ -1,5 +1,7 @@
 # Feature 4 commit 5: deposits, payments and history
 
+> **Historical record.** This is a Feature 4 implementation milestone. For current route and deployment context, see the [Expenses guide](../api/expenses-lambda.md).
+
 Commit: `feat(expenses): record deposits and payments transactionally`
 Branch: `feature4-expense-tracking`. Requires commits 1-4; uses existing MySQL tables.
 

@@ -27,16 +27,15 @@ export const navGroups: { label: string; items: { id: Page; label: string; icon:
       { id: "templates", label: "Templates", icon: "spark" },
       { id: "coplanners", label: "Co-planners", icon: "userplus" },
       { id: "photos", label: "Photo gallery", icon: "image" },
-      { id: "contracts", label: "Contract extraction", icon: "scan" },
+      { id: "contracts", label: "Contract Extraction", icon: "scan" },
       { id: "alerts", label: "Alerts", icon: "bell" },
     ],
   },
 ];
 
-export const pageTitles: Record<Page, [string, string]> = {
-  dashboard: ["Good morning, Maya", "Here’s what’s happening with your wedding."],
+export const pageTitles: Record<Exclude<Page, "dashboard">, [string, string]> = {
   events: ["My events", "Create, edit, and switch between all your celebrations."],
-  coplanners: ["Co-planners", "Bring your planning team together and manage their access."],
+  coplanners: ["Co-planners", "Manage the people helping plan your event."],
   budget: ["Budget", "Keep every dollar intentional and your plans on track."],
   expenses: ["Expenses", "Track deposits, balances, and every payment in one place."],
   vendors: ["Vendors", "Keep contacts, quotes, contracts, and due dates organized."],
@@ -48,7 +47,24 @@ export const pageTitles: Record<Page, [string, string]> = {
   tasks: ["Tasks", "A shared checklist to keep planning moving forward."],
   timeline: ["Event timeline", "Build a smooth schedule for your team and guests."],
   photos: ["QR photo gallery", "Collect guest photos and approve the best moments."],
-  contracts: ["Contract extraction", "Turn vendor contracts into clear dates, costs, and actions."],
+  contracts: ["Contract Extraction", "Turn vendor contracts into clear dates, costs, and actions."],
 };
 
 export const pagePath = (page: Page) => `/app/${page}`;
+
+export function workspaceDestination(value: unknown): string {
+  const dashboard = pagePath("dashboard");
+  if (typeof value !== "string" || /[\\\s\u0000-\u001f\u007f]/.test(value)) return dashboard;
+  const path = value.split(/[?#]/, 1)[0].toLowerCase().replace(/\/+$/, "");
+  return navGroups.some(group => group.items.some(item => pagePath(item.id) === path)) ? value : dashboard;
+}
+
+/**
+ * Public guest pages opened from a shared link or QR code. They render without
+ * signing in, so App skips the organizer session check for them.
+ */
+export function isPublicGuestPage(pathname: string): boolean {
+  return /^\/(gallery|timeline|rsvp)\/[^/]+\/?$/i.test(pathname);
+}
+
+export const guestTimelinePath = (share: string) => `/timeline/${encodeURIComponent(share)}`;

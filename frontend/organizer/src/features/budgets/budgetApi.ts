@@ -1,5 +1,5 @@
 import { apiUrl } from "../../services/apiConfig";
-import { requireAuthSession } from "../auth/services/authService";
+import { isInvalidAuthSession, requireAuthSession } from "../auth/services/authService";
 
 // Represents a budget category returned by MySQL.
 export interface BudgetCategory {
@@ -37,20 +37,26 @@ export interface BudgetTotalUpdateInput {
   categories: BudgetTotalCategoryUpdate[];
 }
 
+export class BudgetRequestError extends Error {
+  constructor(readonly status: number, message: string, readonly uncertain = false) { super(message); }
+}
+
 // Shared request function for Feature 3.
 async function budgetRequest<T>(
   path: string,
   method: string = "GET",
   body?: unknown,
-  _accessToken?: string
+  accountId?: string,
 ): Promise<T> {
-  // Use Wynn's existing Cognito authentication system.
-  const identity = await requireAuthSession();
+  const identity = await requireAuthSession().catch(error => {
+    if (isInvalidAuthSession(error)) throw new BudgetRequestError(401, "Your session has expired. Please sign in again.");
+    throw new BudgetRequestError(0, "We couldn't check your sign-in. Please try again.");
+  });
 
   const token = identity.session.tokens?.accessToken;
 
-  if (!token) {
-    throw new Error("Your session has expired. Please sign in again.");
+  if (!token || (accountId && identity.user.userId !== accountId)) {
+    throw new BudgetRequestError(401, "Your session has changed. Please sign in again.");
   }
 
   const response = await fetch(apiUrl(path), {
@@ -64,6 +70,8 @@ async function budgetRequest<T>(
     ...(body !== undefined
       ? { body: JSON.stringify(body) }
       : {}),
+  }).catch(() => {
+    throw new BudgetRequestError(0, "We couldn't connect. Check your connection and try again.", method !== "GET");
   });
 
   const result: unknown = await response
@@ -71,43 +79,56 @@ async function budgetRequest<T>(
     .catch(() => null);
 
   if (response.status === 401) {
-    throw new Error("Your session has expired. Please sign in again.");
+    throw new BudgetRequestError(401, "Your session has expired. Please sign in again.");
   }
 
   if (!response.ok) {
-    const error =
-      result !== null && typeof result === "object" ? (result as { error?: string }) : null;
-
-    throw new Error(error?.error ?? `Request failed (${response.status})`);
+    const messages: Record<number, string> = {
+      400: "Check your budget amounts and category names, then try again.",
+      403: method === "GET" ? "You no longer have access to this budget." : "You don't have permission to make this change.",
+      404: "This budget information is no longer available. Refresh your budget.",
+      409: method === "DELETE"
+        ? "This category is in use. Move its linked expenses or vendors before deleting it."
+        : "These changes conflict with the current budget. Check the category names and refresh the budget.",
+    };
+    throw new BudgetRequestError(response.status, messages[response.status] ?? "We couldn't complete this budget request.",
+      method !== "GET" && response.status >= 500);
   }
 
+  if (method !== "GET" && (!result || typeof result !== "object" || !("message" in result))) {
+    throw new BudgetRequestError(response.status, "We couldn't confirm your change was saved.", true);
+  }
   return result as T;
 }
 
 // GET /events/:eventId/budget-categories
-export function fetchBudgetCategories(
+export async function fetchBudgetCategories(
   eventId: string,
-  accessToken?: string
+  accountId?: string,
 ): Promise<EventBudgetResponse> {
-  return budgetRequest<EventBudgetResponse>(
+  const budget = await budgetRequest<EventBudgetResponse>(
     `/events/${encodeURIComponent(eventId)}/budget-categories`,
     "GET",
     undefined,
-    accessToken
+    accountId,
   );
+  if (budget?.eventId !== eventId || !Array.isArray(budget.categories)) {
+    throw new BudgetRequestError(200, "We couldn't load your budget. Please try again.");
+  }
+  return budget;
 }
 
 // POST /events/:eventId/budget-categories
 export function addBudgetCategory(
   eventId: string,
   input: BudgetCategoryInput,
-  accessToken?: string
+  accountId?: string,
 ): Promise<{ categoryId: string; message: string }> {
   return budgetRequest(
     `/events/${encodeURIComponent(eventId)}/budget-categories`,
     "POST",
     input,
-    accessToken
+    accountId,
   );
 }
 
@@ -116,13 +137,13 @@ export function editBudgetCategory(
   eventId: string,
   categoryId: string,
   input: BudgetCategoryInput,
-  accessToken?: string
+  accountId?: string,
 ): Promise<{ message: string }> {
   return budgetRequest(
     `/events/${encodeURIComponent(eventId)}/budget-categories/${encodeURIComponent(categoryId)}`,
     "PATCH",
     input,
-    accessToken
+    accountId,
   );
 }
 
@@ -130,13 +151,13 @@ export function editBudgetCategory(
 export function removeBudgetCategory(
   eventId: string,
   categoryId: string,
-  accessToken?: string
+  accountId?: string,
 ): Promise<{ message: string }> {
   return budgetRequest(
     `/events/${encodeURIComponent(eventId)}/budget-categories/${encodeURIComponent(categoryId)}`,
     "DELETE",
     undefined,
-    accessToken
+    accountId,
   );
 }
 
@@ -148,11 +169,13 @@ export function removeBudgetCategory(
  */
 export function saveTotalBudget(
   eventId: string,
-  input: BudgetTotalUpdateInput
+  input: BudgetTotalUpdateInput,
+  accountId?: string,
 ): Promise<{ message: string }> {
   return budgetRequest<{ message: string }>(
     `/events/${encodeURIComponent(eventId)}/budget`,
     "PATCH",
-    input
+    input,
+    accountId,
   );
 }

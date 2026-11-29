@@ -1,5 +1,7 @@
 # Feature 4 commit 4: event-scoped expense CRUD
 
+> **Historical record.** This is a Feature 4 implementation milestone. For current route and deployment context, see the [Expenses guide](../api/expenses-lambda.md).
+
 Commit: `feat(expenses): add event-scoped CRUD with access checks`
 Branch: `feature4-expense-tracking`; based on commits 1-3.
 

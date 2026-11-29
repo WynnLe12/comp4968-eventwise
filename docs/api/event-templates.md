@@ -1,7 +1,6 @@
 # Event templates MVP
 
-Five shared templates provide provisional budget defaults. Checklist generation,
-custom templates, reapplication, and category copying are out of scope for the template module. Authenticated event creation is integrated through the existing Event API.
+The shared catalog serves five seeded templates and their provisional budget defaults. Authenticated event creation initializes budget categories from the selected template. Checklist generation uses the separate [Tasks API](tasks.md).
 
 ## Local setup
 
@@ -57,31 +56,23 @@ verified-sub identity, membership checks, and OWNER-only editing. Do not treat t
 frontend preview or selected template as authorization. Authentication policy for
 shared catalog reads must be agreed before deployment.
 
-Both modules use the existing `shared/db/db.ts` pool; `shared/db/pool.ts` is a
-compatibility export, not another connection pool. Template IDs are strings from
+Both modules share the lazy MySQL pool in `backend/shared/db/pool.ts`. The `db.ts`
+module exposes the same pool for existing repositories. Template IDs are strings from
 `event_templates.template_id`, and default percentages are DECIMAL strings from
 `template_budget_categories.default_percentage`. No schema change is required.
 
 The Templates tab and Create Event selector load the real catalog and selected
 defaults with loading, retry, empty and stale-request handling. The working Create
-Event submission/selection flow is preserved. The allocation is a provisional,
-read-only preview: this integration does not copy categories into events or add
-tasks/timelines. Persisted category initialization remains a separate Budget
-initializer decision and must recompute defaults server-side when implemented.
+Event submission/selection flow is preserved. The allocation shown in the organizer is a read-only preview. The Events API computes and saves the initial categories using the selected template and total budget.
 
-Start the backend on port 3000 with DB_* exported, and run `npm run dev` in
-`frontend/organizer`. The Vite development server forwards `/api/*` to
-`http://127.0.0.1:3000/*`; no backend CORS change is required. This proxy is dev-only.
-For hosting, use a same-origin `/api` reverse proxy or build with public
-`VITE_API_BASE_URL` pointing to an API with appropriate CORS. Never put secrets there.
+Use [organizer API configuration](../frontend/setup.md) to select the catalog target. Vite's default proxy points to the configured API Gateway stage. The [local backend](../backend/local-development.md) also exposes the catalog and can be tested separately.
 
 After Cognito sign-in, open More → Templates (`/app/templates`). Verify all five
 seeded types and use “View budget defaults” to inspect persisted categories/percentages.
 If the backend is unavailable, expect an error with Retry, not mock fallback data.
 A list response with `templates: []` shows an empty state; details with
 `categories: []` show “No budget defaults yet”. This integration does not apply seeds.
-The Budget reset dialog remains a separate prototype flow. See the Create Event
-frontend handoff below for the template selector and allocation preview.
+See the Create Event integration below for the template selector and allocation preview.
 
 ## Combined Create Event integration
 
@@ -110,20 +101,18 @@ and refresh-only retries after successful creation retain their existing guards.
 Name/date/venue/budget validation and backend error messages are preserved.
 
 Allocation uses integer cents and largest remainders; ties follow template order.
-The UI rejects missing/invalid defaults instead of inventing allocations. Defaults
-are provisional and require team confirmation; the displayed amounts are not
-saved as event budget categories.
+The UI rejects missing/invalid defaults instead of inventing allocations. Defaults are provisional and require team confirmation. Creation persists server-calculated categories using the same template rather than submitting the displayed amounts.
 
 ## Merge validation and manual checks
 
 Run frontend typecheck/build/`npm test` (includes `scripts/*.test.mjs` and the
 teammate's `tests/budgetPreview.test.mjs`). Run backend typecheck/build/`npm test`.
-With local DB_* and Cognito configuration in backend `.env`, run MySQL checks:
+With local database and Cognito configuration in the repository `.env` or `backend/.env`, build the backend and run these checks from `backend/`. Use a disposable local database.
 
 ```powershell
 $env:EVENTWISE_MYSQL_TEST = '1'
 $env:TEST_MYSQL = '1'
-node --env-file=.env --test dist/tests/createEvent.mysql.test.js dist/tests/listEvents.mysql.test.js dist/tests/getEvent.mysql.test.js dist/tests/updateEvent.mysql.test.js dist/tests/templates.test.js
+node --test dist/tests/createEvent.mysql.test.js dist/tests/listEvents.mysql.test.js dist/tests/getEvent.mysql.test.js dist/tests/updateEvent.mysql.test.js dist/tests/templates.test.js
 ```
 
 1. Load only `03_template_defaults_seed.sql` if defaults have not yet been installed.
@@ -141,4 +130,9 @@ node --env-file=.env --test dist/tests/createEvent.mysql.test.js dist/tests/list
 6. Test cancellation, double-click prevention, logout during a request, and list-refresh
    failure after successful creation (retry GET only, not a second POST).
 
-No Terraform, deployments, schema changes, or merge commit are part of this work.
+## Dedicated Lambda entry point
+
+Templates also supports a separate REST API Gateway Lambda proxy entry point at
+`backend/event-service/lambda/templates.ts`. See [deployment instructions](event-templates-lambda.md)
+for packaging, private RDS access, CORS, API Gateway routes and frontend configuration.
+The local HTTP entry point and existing API contracts are preserved.

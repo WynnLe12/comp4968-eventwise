@@ -1,5 +1,7 @@
 # Feature 4 commit 6: category and event spending summaries
 
+> **Historical record.** This is a Feature 4 implementation milestone. For current route and deployment context, see the [Expenses guide](../api/expenses-lambda.md).
+
 Commit: `feat(expenses): calculate category and event spending summaries`
 Branch: `feature4-expense-tracking`. Requires commits 1-5; no schema/dependency changes.
 

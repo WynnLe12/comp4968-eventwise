@@ -13,3 +13,5 @@ coverage/
 *.tfvars
 *.tfvars.json
 .DS_Store
+backend/eventwise-budget.zip
+backend/eventwise-documents.zip

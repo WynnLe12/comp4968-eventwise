@@ -2,8 +2,8 @@ import { useCallback, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { EmptyState, ErrorState, LoadingState, PageHeader } from "../../components/page";
 import { Button, Card, Icon, Modal } from "../../components/ui";
-import { CURRENT_EVENT_ID } from "../../data/mockData";
 import { useResource } from "../../hooks/useResource";
+import { useEvents } from "../events/EventsContext";
 import { pagePath } from "../../routes/navigation";
 import {
   BOOKING_STATUSES,
@@ -26,6 +26,9 @@ import type {
   VendorCreateInput,
   VendorUpdateInput,
 } from "../../types";
+import { ExpenseForm } from "../expenses/ExpenseForm";
+import { ExpenseSaveError, expenseService } from "../../services/expenseService";
+import type { Expense } from "../../types";
 import { VendorActions } from "./VendorActions";
 import { VendorCard } from "./VendorCard";
 import { currency } from "./vendorFormat";
@@ -75,15 +78,33 @@ function sortVendors(list: Vendor[], sort: SortKey) {
   });
 }
 
-export function Vendors({
+export function Vendors({ onToast }: { onToast: (message: string, tone?: ToastTone) => void }) {
+  const { selectedEvent, userId } = useEvents();
+  return <EventVendors key={JSON.stringify([userId, selectedEvent?.event_id ?? null])} onToast={onToast} />;
+}
+
+function EventVendors({
   onToast,
 }: {
   onToast: (message: string, tone?: ToastTone) => void;
 }) {
   const navigate = useNavigate();
-  const loadVendors = useCallback(() => vendorService.list(CURRENT_EVENT_ID), []);
+  const { selectedEvent, userId, status: eventsStatus } = useEvents();
+  // The event chosen in the sidebar switcher. Changing it reloads that event's vendors.
+  const eventId = selectedEvent?.event_id ?? null;
+  const loadVendors = useCallback(
+    () => (eventId ? vendorService.list(eventId) : Promise.resolve<Vendor[]>([])),
+    [eventId],
+  );
   const { data, loading, error, reload, update } = useResource(loadVendors);
   const vendors = useMemo(() => data ?? [], [data]);
+  const loadExpenses = useCallback(
+    () => eventId ? expenseService.list(eventId) : Promise.resolve<Expense[]>([]), [eventId],
+  );
+  const { data: expenseData, loading: expensesLoading, error: expensesError, reload: reloadExpenses, update: updateExpenses } = useResource(loadExpenses);
+  const linkedSummaries = useMemo(() => new Map(vendors.map(vendor => [vendor.id,
+    expenseData === null ? null : contractExpenseSummary(vendor, expenseData),
+  ])), [vendors, expenseData]);
 
   const [query, setQuery] = useState("");
   const [bookingFilter, setBookingFilter] = useState<BookingFilter>("all");
@@ -99,6 +120,7 @@ export function Vendors({
   } | null>(null);
   const [researchTarget, setResearchTarget] = useState<Vendor | null>(null);
   const [saving, setSaving] = useState(false);
+  const [contractExpenseVendor, setContractExpenseVendor] = useState<Vendor | null>(null);
   const [contractOffer, setContractOffer] = useState<Vendor | null>(null);
   const [contractReview, setContractReview] = useState<{
     vendor: Vendor;
@@ -186,8 +208,9 @@ export function Vendors({
     return true;
   };
 
+  // Creation uses Expenses; explicit synchronization uses the atomic Vendors operation.
   const offerContractExpense = (vendor: Vendor) => {
-    if (canAddContractExpense(vendor)) setContractOffer(vendor);
+    if (!expensesLoading && !expensesError && expenseData !== null && canAddContractExpense(vendor, expenseData)) setContractOffer(vendor);
   };
 
   const finishContractReview = (choice: ContractExpenseChoice | null) => {
@@ -195,18 +218,24 @@ export function Vendors({
     setContractReview(null);
   };
 
-  const createContractExpense = async () => {
-    if (!contractOffer || saving) return;
-    setSaving(true);
-    try {
-      replaceVendor(await vendorService.addContractExpense(CURRENT_EVENT_ID, contractOffer.id));
-      setContractOffer(null);
-      onToast("Contract added to expenses");
-    } catch (reason) {
-      onToast(errorMessage(reason, "We couldn't add the contract expense."), "error");
-    } finally {
-      setSaving(false);
+  const createContractExpense = async (expense: Expense) => {
+    const vendor = contractExpenseVendor;
+    if (!vendor || vendor.eventId !== eventId || expense.eventId !== eventId || expense.vendorId !== vendor.id || !expense.categoryId) {
+      throw new ExpenseSaveError("Reopen this contract in its own event and choose a category.");
     }
+    const latest = await expenseService.list(vendor.eventId);
+    if (!canAddContractExpense(vendor, latest)) {
+      updateExpenses(() => latest);
+      throw new ExpenseSaveError("This vendor already has a linked expense. Cancel and review its expenses before adding another contract.");
+    }
+    const saved = await expenseService.create(vendor.eventId, {
+      categoryId: expense.categoryId, vendorId: vendor.id, description: expense.vendor,
+      committedAmount: expense.total.toFixed(2), dueDate: expense.dueDate ?? null,
+    });
+    updateExpenses(() => [saved, ...latest]);
+    setContractExpenseVendor(null);
+    onToast("Contract added to expenses");
+    reload();
   };
 
   const saveVendor = async (body: VendorUpdateInput): Promise<VendorFormSubmitError | null> => {
@@ -215,9 +244,13 @@ export function Vendors({
       if (editing) {
         const nextTotal = body.contractTotal === undefined ? editing.contractTotal : body.contractTotal;
         let choice: ContractExpenseChoice | null = "keep";
+        let updatePlan: ContractExpensePlan | null = null;
         if (nextTotal !== null && (editing.contractTotal === null ||
             Math.round(Number(nextTotal) * 100) !== Math.round(Number(editing.contractTotal) * 100))) {
-          const plan = planContractExpense(editing, String(nextTotal));
+          const latest = await expenseService.list(editing.eventId);
+          updateExpenses(() => latest);
+          const plan = planContractExpense(editing, String(nextTotal), latest);
+          updatePlan = plan;
           if (plan.mode === "single" || plan.mode === "multiple") {
             choice = await new Promise<ContractExpenseChoice | null>((finish) => {
               setContractReview({ vendor: editing, plan, finish });
@@ -225,13 +258,21 @@ export function Vendors({
             if (choice === null) return null;
           }
         }
-        const updated = await vendorService.update(CURRENT_EVENT_ID, editing.id, body, choice === "sync" ? "sync" : "keep");
+        const linked = updatePlan?.expenses[0];
+        if (choice === "sync" && (!linked || updatePlan?.mode !== "single")) throw new ContractExpenseError("Review the expense breakdown before updating it.");
+        const updated = choice === "sync" && linked
+          ? await vendorService.updateBoth(editing.eventId, editing.id, body, {
+              expenseId: linked.id, expectedContractTotal: editing.contractTotal, expectedExpenseTotal: linked.total.toFixed(2),
+            })
+          : await vendorService.update(editing.eventId, editing.id, body);
         replaceVendor(updated);
+        reloadExpenses();
         if (choice === "review") viewExpenses(updated);
         else offerContractExpense(updated);
         onToast("Vendor updated");
       } else {
-        const created = await vendorService.create(CURRENT_EVENT_ID, body as VendorCreateInput);
+        if (!eventId) throw new VendorServiceError("Select an event first.", 400);
+        const created = await vendorService.create(eventId, body as VendorCreateInput);
         update((list) => [...list, created]);
         onToast("Vendor added");
         offerContractExpense(created);
@@ -257,7 +298,7 @@ export function Vendors({
   const applyUpdate = async (vendor: Vendor, input: VendorUpdateInput, successMessage: string) => {
     setSaving(true);
     try {
-      const updated = await vendorService.update(CURRENT_EVENT_ID, vendor.id, input);
+      const updated = await vendorService.update(vendor.eventId, vendor.id, input);
       replaceVendor(updated);
       offerContractExpense(updated);
       onToast(successMessage);
@@ -306,7 +347,7 @@ export function Vendors({
     const { vendor } = deleting;
     setSaving(true);
     try {
-      await vendorService.remove(CURRENT_EVENT_ID, vendor.id);
+      await vendorService.remove(vendor.eventId, vendor.id);
       update((list) => list.filter((item) => item.id !== vendor.id));
       if (selectedId === vendor.id) setSelectedId(null);
       setDeleting(null);
@@ -359,11 +400,30 @@ export function Vendors({
       <VendorForm
         key={editing?.id ?? "new"}
         formId={VENDOR_FORM_ID}
+        eventId={editing?.eventId ?? eventId ?? ""}
+        accountId={userId ?? ""}
         vendor={editing}
         onSubmit={saveVendor}
       />
     </Modal>
   );
+
+  if (!eventId) {
+    return (
+      <>
+        <PageHeader page="vendors" />
+        {eventsStatus === "loading" ? (
+          <LoadingState label="Loading your events..." />
+        ) : (
+          <EmptyState
+            icon="calendar"
+            title="Select an event"
+            message="Choose an event in the sidebar to see its vendors."
+          />
+        )}
+      </>
+    );
+  }
 
   if (loading) {
     return (
@@ -414,6 +474,8 @@ export function Vendors({
     <>
       <PageHeader page="vendors" action={addButton} />
 
+      {expensesLoading && <p role="status">Loading linked expenses...</p>}
+      {expensesError && <ErrorState message="Couldn't load linked expenses. Vendor payment figures are still shown from the vendor API." onRetry={reloadExpenses} />}
       <div className="summary-strip vendor-summary" aria-label="Vendor summary">
         <div>
           <b>{metrics.booked}</b>
@@ -461,7 +523,7 @@ export function Vendors({
             <select value={sort} onChange={(event) => setSort(event.target.value as SortKey)}>
               <option value="name">Sort: Name</option>
               <option value="due">Sort: Next due date</option>
-              <option value="balance">Sort: Balance</option>
+              <option value="balance">Sort: Contract balance</option>
             </select>
           </label>
         </div>
@@ -489,26 +551,25 @@ export function Vendors({
               vendor={vendor}
               onOpen={() => setSelectedId(vendor.id)}
               expenseAction={
-                canAddContractExpense(vendor) ? (
+                !expensesLoading && !expensesError && expenseData !== null && canAddContractExpense(vendor, expenseData) ? (
                   <Button variant="secondary" icon="receipt" onClick={() => setContractOffer(vendor)}>
                     Add contract to expenses
                   </Button>
-                ) : contractExpenseSummary(vendor).mismatch ? (
-                  <div className="vendor-expense-mismatch">
-                    <dl>
-                      <div>
-                        <dt>Contract</dt>
-                        <dd>{currency(vendor.contractTotal)}</dd>
+                ) : !expensesLoading && !expensesError && (linkedSummaries.get(vendor.id)?.expenses.length ?? 0) > 0 ? (
+                  <>
+                    {linkedSummaries.get(vendor.id)?.mismatch && (
+                      <div className="vendor-expense-mismatch">
+                        <p>Contract and expense totals differ.</p>
+                        <dl>
+                          <div><dt>Contract</dt><dd>{currency(vendor.contractTotal)}</dd></div>
+                          <div><dt>Linked expenses</dt><dd>{currency(linkedSummaries.get(vendor.id)!.total)}</dd></div>
+                        </dl>
                       </div>
-                      <div>
-                        <dt>Linked expenses</dt>
-                        <dd>{currency(contractExpenseSummary(vendor).total)}</dd>
-                      </div>
-                    </dl>
+                    )}
                     <Button variant="ghost" onClick={() => viewExpenses(vendor)}>
-                      Review expense breakdown
+                      View expenses ({linkedSummaries.get(vendor.id)!.expenses.length})
                     </Button>
-                  </div>
+                  </>
                 ) : undefined
               }
               actions={
@@ -563,10 +624,16 @@ export function Vendors({
           vendor={contractOffer}
           plan={planContractExpense(contractOffer, contractOffer.contractTotal)}
           busy={saving}
-          onChoose={() => void createContractExpense()}
+          onChoose={() => { setContractExpenseVendor(contractOffer); setContractOffer(null); }}
           onClose={() => { if (!saving) setContractOffer(null); }}
         />
       )}
+
+      {contractExpenseVendor && userId && <ExpenseForm key={contractExpenseVendor.id}
+        eventId={contractExpenseVendor.eventId} accountId={userId} vendors={vendors}
+        defaultVendorId={contractExpenseVendor.id} lockVendor
+        initialDraft={{ name: contractExpenseVendor.name + " contract", amount: contractExpenseVendor.contractTotal! }}
+        onSave={createContractExpense} onClose={() => setContractExpenseVendor(null)} />}
 
       {researchTarget && (
         <Modal

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { Button, Field, Modal } from "../../components/ui";
 import { createGuest, GuestApiError } from "./services/guestApi";
 
@@ -18,12 +18,17 @@ export function AddGuestModal({
   eventId,
   onClose,
   onAdded,
+  onReview,
+  onAccessError,
 }: {
   eventId: string;
   onClose: () => void;
   /** Called after the API accepts the new guest. */
   onAdded: (name: string) => void;
+  onReview: () => void;
+  onAccessError: (status: number) => void;
 }) {
+  const pending = useRef(false);
   const [firstName, setFirstName] = useState("");
   const [lastName, setLastName] = useState("");
   const [email, setEmail] = useState("");
@@ -31,6 +36,7 @@ export function AddGuestModal({
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saveError, setSaveError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [uncertain, setUncertain] = useState(false);
 
   const validate = (): FieldErrors => {
     const next: FieldErrors = {};
@@ -42,11 +48,12 @@ export function AddGuestModal({
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (saving) return;
+    if (pending.current || uncertain) return;
     const found = validate();
     setErrors(found);
     if (Object.keys(found).length) return;
 
+    pending.current = true;
     setSaving(true);
     setSaveError("");
     try {
@@ -59,8 +66,14 @@ export function AddGuestModal({
       onAdded([firstName.trim(), lastName.trim()].filter(Boolean).join(" "));
     } catch (reason) {
       setSaveError(
-        reason instanceof GuestApiError ? reason.message : "Unable to add this guest. Please try again.",
+        reason instanceof GuestApiError ? reason.message : "We couldn't add this guest. Please try again.",
       );
+      if (reason instanceof GuestApiError) {
+        setUncertain(reason.uncertain);
+        onAccessError(reason.status);
+      }
+    } finally {
+      pending.current = false;
       setSaving(false);
     }
   };
@@ -68,21 +81,21 @@ export function AddGuestModal({
   return (
     <Modal
       title="Add a guest"
-      onClose={saving ? () => undefined : onClose}
+      onClose={() => { if (!pending.current) onClose(); }}
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>
             Cancel
           </Button>
-          <Button type="submit" form={FORM_ID} disabled={saving}>
+          {uncertain ? <Button onClick={onReview}>Review guest list</Button> : <Button type="submit" form={FORM_ID} disabled={saving}>
             {saving ? "Saving..." : "Save"}
-          </Button>
+          </Button>}
         </>
       }
     >
       <form id={FORM_ID} onSubmit={submit} noValidate>
         {saveError && (
-          <p className="guest-form-error" role="alert">
+          <p className={uncertain ? "inline-warning" : "guest-form-error"} role="alert">
             {saveError}
           </p>
         )}

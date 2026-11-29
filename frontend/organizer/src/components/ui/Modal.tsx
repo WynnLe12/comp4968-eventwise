@@ -1,38 +1,97 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useId, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Icon } from "./Icon";
 
 const FOCUSABLE =
-  'input:not(:disabled), select:not(:disabled), textarea:not(:disabled), button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])';
+  'input, select, textarea, button, a[href], [tabindex], [contenteditable="true"]';
+
+const openModals: HTMLElement[] = [];
+const background = new Map<HTMLElement, boolean>();
+
+function syncBackground() {
+  const active = openModals.at(-1);
+  for (const [element, inert] of background) element.inert = inert;
+  background.clear();
+  if (!active) return;
+  for (const element of document.body.children) {
+    if (element instanceof HTMLElement && element !== active) {
+      background.set(element, element.inert);
+      element.inert = true;
+    }
+  }
+}
+
+function tabStops(dialog: HTMLElement) {
+  return Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(element =>
+    element.tabIndex >= 0 && !element.matches(":disabled") && !element.closest("[inert]") &&
+    element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible",
+  );
+}
 
 export function Modal({
   title,
   children,
   onClose,
   footer,
+  descriptionId,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   footer?: ReactNode;
+  descriptionId?: string;
 }) {
+  const titleId = useId();
+  const backdropRef = useRef<HTMLDivElement>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const focusCycle = useRef(0);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   // Move focus into the dialog on open (first field in the body, else the dialog),
   // and give it back to whatever had it when the dialog closes.
-  useEffect(() => {
-    // Keep the original opener when Strict Mode repeats this effect's setup.
+  useLayoutEffect(() => {
+    const backdrop = backdropRef.current;
+    const dialog = dialogRef.current;
+    if (!backdrop || !dialog) return;
+    const cycle = ++focusCycle.current;
     const previous = previousFocusRef.current ?? document.activeElement as HTMLElement | null;
     previousFocusRef.current = previous;
-    const dialog = dialogRef.current;
-    const target = dialog?.querySelector<HTMLElement>(`.modal-body :is(${FOCUSABLE})`) ?? dialog;
-    target?.focus();
+    openModals.push(backdrop);
+    syncBackground();
+    const focusBody = () => (tabStops(dialog).find(element => element.closest(".modal-body")) ?? dialog).focus();
+    focusBody();
+
+    const keepFocus = (event: FocusEvent) => {
+      if (openModals.at(-1) === backdrop && !dialog.contains(event.target as Node)) focusBody();
+    };
+    const handleKey = (event: KeyboardEvent) => {
+      if (openModals.at(-1) !== backdrop || event.defaultPrevented) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        closeRef.current();
+      } else if (event.key === "Tab") {
+        const stops = tabStops(dialog);
+        const index = stops.indexOf(document.activeElement as HTMLElement);
+        if (!stops.length || index < 0 || (event.shiftKey ? index === 0 : index === stops.length - 1)) {
+          event.preventDefault();
+          (stops[event.shiftKey ? stops.length - 1 : 0] ?? dialog).focus();
+        }
+      }
+    };
+    document.addEventListener("focusin", keepFocus);
+    document.addEventListener("keydown", handleKey);
     return () => {
-      // Strict Mode also runs cleanup while the dialog is still mounted.
-      // Restoring focus then blurs untouched fields and creates validation errors.
-      if (dialog?.isConnected) return;
-      if (previous?.isConnected) previous.focus();
+      document.removeEventListener("focusin", keepFocus);
+      document.removeEventListener("keydown", handleKey);
+      const wasActive = openModals.at(-1) === backdrop;
+      openModals.splice(openModals.indexOf(backdrop), 1);
+      syncBackground();
+      queueMicrotask(() => {
+        if (wasActive && cycle === focusCycle.current && !backdrop.isConnected && previous?.isConnected &&
+            !previous.closest("[inert]")) previous.focus();
+      });
     };
   }, []);
 
@@ -40,12 +99,16 @@ export function Modal({
   return createPortal(
     <div
       className="modal-backdrop"
-      onMouseDown={onClose}
+      ref={backdropRef}
+      onMouseDown={(event) => {
+        event.stopPropagation();
+        if (openModals.at(-1) === backdropRef.current) onClose();
+      }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          // Stop here so an outer modal or drawer doesn't close too.
+        if (event.key === "Escape" && openModals.at(-1) === backdropRef.current && !event.defaultPrevented) {
+          event.preventDefault();
           event.stopPropagation();
-          onClose();
+          closeRef.current();
         }
       }}
     >
@@ -54,16 +117,17 @@ export function Modal({
         className="modal"
         role="dialog"
         aria-modal="true"
-        aria-label={title}
+        aria-labelledby={titleId}
+        aria-describedby={descriptionId}
         tabIndex={-1}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <div className="modal-head">
           <div>
             <div className="eyebrow">EventWise</div>
-            <h2>{title}</h2>
+            <h2 id={titleId}>{title}</h2>
           </div>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
             <Icon name="close" />
           </button>
         </div>

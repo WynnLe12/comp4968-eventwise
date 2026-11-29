@@ -1,11 +1,14 @@
-import type { Vendor } from "../types";
-import { mockExpenseStore } from "./mockExpenseStore";
-import { expenseFromDraft } from "../features/expenses/expenseDraft";
+import type { Expense, Vendor } from "../types";
 
 export class ContractExpenseError extends Error {}
 
-export function contractExpenseSummary(vendor: Vendor) {
-  const expenses = mockExpenseStore.list(vendor.eventId, { vendorId: vendor.id });
+// Mutations use the real APIs. Planning helpers only inspect an explicit event snapshot.
+export const CONTRACT_EXPENSES_ENABLED = false;
+
+export function contractExpenseSummary(vendor: Vendor, source?: readonly Expense[]) {
+  const expenses = source !== undefined
+    ? source.filter(expense => expense.eventId === vendor.eventId && expense.vendorId === vendor.id)
+    : [];
   const totalCents = expenses.reduce((sum, expense) => sum + Math.round(expense.total * 100), 0);
   const paidCents = expenses.reduce((sum, expense) => sum + Math.round(expense.paid * 100), 0);
   return {
@@ -17,13 +20,13 @@ export function contractExpenseSummary(vendor: Vendor) {
   };
 }
 
-export function canAddContractExpense(vendor: Vendor) {
-  return vendor.bookingStatus === "BOOKED" && vendor.contractStatus !== "CANCELLED" &&
-    vendor.contractTotal !== null && contractExpenseSummary(vendor).expenses.length === 0;
+export function canAddContractExpense(vendor: Vendor, source?: readonly Expense[]) {
+  return (source !== undefined || CONTRACT_EXPENSES_ENABLED) && vendor.bookingStatus === "BOOKED" && vendor.contractStatus !== "CANCELLED" &&
+    vendor.contractTotal !== null && contractExpenseSummary(vendor, source).expenses.length === 0;
 }
 
-export function planContractExpense(vendor: Vendor, total: string | null) {
-  const summary = contractExpenseSummary(vendor);
+export function planContractExpense(vendor: Vendor, total: string | null, source?: readonly Expense[]) {
+  const summary = contractExpenseSummary(vendor, source);
   if (total === null) return { ...summary, mode: "none" as const, total: null };
   const amountCents = Math.round(Number(total) * 100);
   if (!Number.isFinite(amountCents) || amountCents < 0) throw new ContractExpenseError("Enter a valid contract amount.");
@@ -39,22 +42,3 @@ export function planContractExpense(vendor: Vendor, total: string | null) {
 }
 export type ContractExpensePlan = ReturnType<typeof planContractExpense>;
 export type ContractExpenseChoice = "keep" | "sync" | "review" | "create";
-
-export function syncContractExpense(vendor: Vendor, total: string) {
-  const plan = planContractExpense(vendor, total);
-  if (plan.expenses.length !== 1) throw new ContractExpenseError("Review the expense breakdown instead.");
-  const expense = plan.expenses[0]!;
-  mockExpenseStore.save(vendor.eventId, expenseFromDraft({
-    name: expense.vendor, amount: total, dueDate: expense.dueDate ?? "",
-  }, expense, false));
-}
-
-export function addContractExpense(vendor: Vendor) {
-  if (!canAddContractExpense(vendor)) {
-    throw new ContractExpenseError("This vendor already has expenses, or its contract isn't ready. Review linked expenses.");
-  }
-  const expense = expenseFromDraft({
-    name: vendor.name + " contract", amount: vendor.contractTotal!, dueDate: "", vendorId: vendor.id,
-  });
-  mockExpenseStore.save(vendor.eventId, { ...expense, eventId: vendor.eventId });
-}

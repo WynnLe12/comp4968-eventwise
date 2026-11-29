@@ -1,5 +1,7 @@
 # Feature 5: Vendor management
 
+> **Historical feature notes.** The mock service and rollout notes describe an earlier stage. See the [Vendor API](../api/vendors.md) and [Vendors Lambda guide](../api/vendors-lambda.md) for current integration.
+
 Related documents:
 
 - API contract: [docs/api/vendors.md](../api/vendors.md), with the routes, JSON shape, rules and error codes the frontend and backend both build against

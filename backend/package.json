@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "tsx watch server.ts",
     "typecheck": "tsc --noEmit",
-    "build": "tsc",
+    "build": "tsc && node scripts/copy-certificates.mjs",
     "start": "node dist/server.js",
     "test": "npm run build && cd dist && node --test",
     "db:up": "docker compose -f ../docker-compose.yml up -d --wait",
@@ -23,7 +23,19 @@
     "ddb:up": "docker compose -f ../docker-compose.dynamodb.yml up -d",
     "ddb:down": "docker compose -f ../docker-compose.dynamodb.yml down",
     "ddb:reset": "docker compose -f ../docker-compose.dynamodb.yml down -v",
-    "ddb:create-table": "tsx guest-service/scripts/createLocalTable.ts"
+    "ddb:create-table": "tsx guest-service/scripts/createLocalTable.ts",
+    "ddb:create-timeline-table": "tsx timeline-service/scripts/createLocalTable.ts",
+    "package:templates": "npm run build && node scripts/package-templates.mjs",
+    "package:events": "npm run build && node scripts/package-events.mjs",
+    "package:invitation-authorizer": "npm run build && node scripts/package-invitation-authorizer.mjs",
+    "package:vendors": "npm run build && node scripts/package-vendors.mjs",
+    "package:photos": "npm run build && node scripts/package-photos.mjs",
+    "package:expenses": "npm run build && node scripts/package-expenses.mjs",
+    "package:timeline": "npm run build && node scripts/package-timeline.mjs",
+    "package:contracts": "npm run build && node scripts/package-contracts.mjs",
+    "package:tasks": "npm run build && node scripts/package-tasks.mjs",
+    "package:rsvp": "npm run build && node scripts/package-rsvp.mjs",
+    "package:alerts": "npm run build && node scripts/package-alerts.mjs"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
@@ -31,11 +43,22 @@
     "typescript": "^5.7.0"
   },
   "dependencies": {
+    "@aws-sdk/client-cognito-identity-provider": "^3.1169.0",
     "@aws-sdk/client-dynamodb": "^3.1168.0",
+    "@aws-sdk/client-s3": "^3.1176.0",
+    "@aws-sdk/client-secrets-manager": "^3.1169.0",
+    "@aws-sdk/client-sesv2": "^3.1176.0",
+    "@aws-sdk/client-sfn": "^3.1178.0",
+    "@aws-sdk/client-sns": "^3.1178.0",
+    "@aws-sdk/client-sqs": "^3.1169.0",
     "@aws-sdk/lib-dynamodb": "^3.1168.0",
+    "@aws-sdk/s3-presigned-post": "^3.1176.0",
+    "@aws-sdk/s3-request-presigner": "^3.1176.0",
     "aws-jwt-verify": "^5.2.1",
     "dotenv": "^18.0.10",
     "mysql": "^2.18.1",
-    "mysql2": "^3.24.6"
+    "mysql2": "^3.24.6",
+    "sharp": "^0.35.5",
+    "unpdf": "1.9.1"
   }
 }

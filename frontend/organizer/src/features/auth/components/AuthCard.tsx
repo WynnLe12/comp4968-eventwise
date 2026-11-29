@@ -1,4 +1,5 @@
 import { useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 import { Brand } from "../../../components/layout";
 import { Button, Card, Field, Icon } from "../../../components/ui";
 import type { PublicPage } from "../../../types";
@@ -170,9 +171,10 @@ export function AuthCard({ page, setPage, enterApp }: {
 
   return (
     <div className="auth-shell">
-      <div className="auth-brand" onClick={() => { if (!loading) setPage("landing"); }}>
+      <Link to="/" className="auth-brand" aria-label="EventWise home" aria-disabled={loading}
+        onClick={(event) => { if (loading) event.preventDefault(); }}>
         <Brand />
-      </div>
+      </Link>
       <div className="auth-orb auth-orb-one" />
       <div className="auth-orb auth-orb-two" />
       <form onSubmit={submit} style={{ display: "contents" }} aria-busy={loading}>
