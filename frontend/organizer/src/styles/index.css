@@ -199,8 +199,7 @@
 }
 
 .side-nav {
-  padding: 6px 12px;
-  flex: 1;
+  padding: 6px 12px 14px;
 }
 
 .nav-group {
@@ -261,52 +260,6 @@
   border-radius: 10px;
 }
 
-.plan-card {
-  margin: 14px;
-  background: linear-gradient(140deg, #f1eefc, #fff7f3);
-  border: 1px solid #e7e1f6;
-  border-radius: 13px;
-  padding: 13px;
-  display: flex;
-  flex-direction: column;
-}
-
-.mini-spark {
-  width: 27px;
-  height: 27px;
-  background: #fff;
-  border-radius: 8px;
-  color: var(--purple);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  margin-bottom: 8px;
-}
-
-.plan-card b {
-  font-size: 11px;
-}
-
-.plan-card>span {
-  font-size: 9px;
-  color: var(--muted);
-  margin: 3px 0 9px;
-}
-
-.plan-card>div:last-child {
-  height: 5px;
-  background: #ded9ee;
-  border-radius: 5px;
-  overflow: hidden;
-}
-
-.plan-card>div i {
-  height: 100%;
-  display: block;
-  background: var(--purple);
-  border-radius: 5px;
-}
-
 .mobile-close {
   display: none;
 }
@@ -320,7 +273,7 @@
   z-index: 20;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 16px;
   padding: 0 36px;
   backdrop-filter: blur(12px);
 }
@@ -329,6 +282,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
+  min-width: 0;
   font-size: 11px;
   color: var(--muted);
 }
@@ -336,9 +290,13 @@
 .top-event span {
   color: var(--purple);
   font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .top-event i {
+  flex-shrink: 0;
   width: 3px;
   height: 3px;
   border-radius: 50%;
@@ -347,38 +305,14 @@
 
 .top-event b {
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .top-actions {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.search-button {
-  height: 36px;
-  border: 1px solid var(--line);
-  background: #faf9fc;
-  border-radius: 9px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: #9995a3;
-  padding: 0 9px;
-  font-size: 11px;
-}
-
-.search-button span {
-  width: 100px;
-  text-align: left;
-}
-
-.search-button kbd {
-  background: #fff;
-  border: 1px solid var(--line);
-  padding: 2px 5px;
-  border-radius: 4px;
-  font-size: 9px;
+  margin-left: auto;
 }
 
 .icon-btn {
@@ -3663,10 +3597,6 @@
     height: 62px;
   }
 
-  .search-button {
-    display: none;
-  }
-
   .profile>div,
   .profile>svg {
     display: none;
@@ -3885,7 +3815,6 @@ h3,
 }
 
 .icon-btn,
-.search-button,
 .filter-btn,
 .search-input,
 .field input,
@@ -3938,12 +3867,6 @@ h3,
 .nav-group a i {
   background: #ffedf3;
   color: #b82958;
-}
-
-.plan-card {
-  background: linear-gradient(145deg, #f1ecff, #fff0f5 65%, #fff8df);
-  border-color: #e2d8f5;
-  border-radius: 17px;
 }
 
 .topbar {
@@ -4054,8 +3977,7 @@ h3,
 .cover-monogram,
 .date-box,
 .file-icon,
-.auth-icon,
-.mini-spark {
+.auth-icon {
   border-radius: 13px;
 }
 

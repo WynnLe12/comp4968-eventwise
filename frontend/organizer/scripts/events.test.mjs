@@ -1050,7 +1050,10 @@ test("the existing switcher and profile show the selected event's name and actua
   assert.doesNotMatch(sidebar, /Help center|> Settings/);
   const topbar = renderToStaticMarkup(React.createElement(layout.Topbar, { toggleMenu: () => {}, goAlerts: () => {}, exit: () => {} }));
   assert.match(topbar, /Signed-in user/);
+  assert.match(topbar, /<span>SU<\/span>/);
   assert.match(topbar, /Co-planner/);
+  assert.match(topbar, /aria-label="Alerts"/);
+  assert.doesNotMatch(topbar, /<kbd|Search anything/);
   state = { ...state, events: [], selectedEvent: null, eventDetails: null, status: "empty" };
   const empty = renderSidebar("/app/dashboard");
   assert.match(empty, /No events/);

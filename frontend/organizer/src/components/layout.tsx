@@ -74,13 +74,6 @@ export function Sidebar({
             </div>
           ))}
         </nav>
-        <div className="plan-card">
-          <div className="mini-spark">
-            <Icon name="spark" size={16} />
-          </div>
-          <b>Planning progress</b>
-          <span>Progress information is not available yet.</span>
-        </div>
       </aside>
     </>
   );
@@ -136,11 +129,6 @@ export function Topbar({
         <b>{eventDetails ? eventDate(eventDetails.event_date) : ""}</b>
       </div>
       <div className="top-actions">
-        <button className="search-button">
-          <Icon name="search" />
-          <span>Search anything</span>
-          <kbd>⌘ K</kbd>
-        </button>
         <button className="icon-btn notification" onClick={goAlerts} aria-label="Alerts">
           <Icon name="bell" />
           <i />
