@@ -6,6 +6,7 @@ import { Icon } from "./ui";
 import { useEvents } from "../features/events/EventsContext";
 import { eventDate, eventInitials, eventRole } from "../features/events/eventPresentation";
 import { useUserProfile } from "../features/auth/hooks/useUserProfile";
+import { useEventAlerts } from "../features/alerts/useEventAlerts";
 
 export function Brand() {
   return (
@@ -94,6 +95,7 @@ export function Topbar({
   const profileTrigger = useRef<HTMLButtonElement>(null);
   const { profile, loading } = useUserProfile();
   const { selectedEvent, eventDetails, detailsStatus } = useEvents();
+  const { unreadCount } = useEventAlerts();
 
   useEffect(() => {
     if (!profileOpen) return;
@@ -129,9 +131,14 @@ export function Topbar({
         <b>{eventDetails ? eventDate(eventDetails.event_date) : ""}</b>
       </div>
       <div className="top-actions">
-        <button className="icon-btn notification" onClick={goAlerts} aria-label="Alerts">
+        <button
+          className="icon-btn notification"
+          onClick={goAlerts}
+          aria-label={unreadCount > 0 ? `Alerts (${unreadCount} unread)` : "Alerts"}
+          title={unreadCount > 0 ? `${unreadCount} unread alert${unreadCount === 1 ? "" : "s"}` : "No unread alerts"}
+        >
           <Icon name="bell" />
-          <i />
+          {unreadCount > 0 && <i />}
         </button>
         <div className="profile-wrap" ref={profileWrap}>
           <button type="button" className="profile" ref={profileTrigger}

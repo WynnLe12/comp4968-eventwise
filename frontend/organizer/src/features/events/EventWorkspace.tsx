@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { EmptyState, LoadingState, PageHeader } from "../../components/page";
+import { EmptyState, LoadingState } from "../../components/page";
 import { Button } from "../../components/ui";
 import type { Page } from "../../types";
 import { useEvents } from "./EventsContext";
@@ -73,17 +73,6 @@ export function EventWorkspace({
     if (detailsStatus === "loading")
       return <LoadingState label="Loading event details..." />;
   }
-  // Keep unconnected feature screens from presenting sample data as this event's data.
-  if (page === "alerts")
-    return (
-      <>
-        <PageHeader page={page} />
-        <EmptyState
-          title="Event information unavailable"
-          message="This section is not available for this event yet."
-        />
-      </>
-    );
   const warning = status === "ready" && error;
   const detailsWarning = detailsStatus === "error" && eventDetails;
   return <>
