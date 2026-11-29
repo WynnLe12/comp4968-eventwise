@@ -773,7 +773,7 @@ test("the App routes index, trailing-slash, and unknown paths while preserving s
         isInvalidAuthSession: error => error?.name === "NotAuthorizedException",
         signOut: async () => { signOuts++; },
       },
-      "react-router-dom": { Route, Navigate, Routes: () => null, useNavigate: () => navigate, useLocation: () => ({ pathname: "/app/coplanners" }) },
+      "react-router-dom": { Route, Navigate, Routes: () => null, matchPath: router.matchPath, useNavigate: () => navigate, useLocation: () => ({ pathname: "/app/coplanners" }) },
       "./features/events/components/CreateEventModal": {}, "./components/layout": {}, "./components/page": {},
       "./features/auth/PublicPage": {}, "./features/events/EventsContext": {}, "./features/events/EventWorkspace": {},
       "./features/collaboration/AcceptInvitation": { invitationAcceptancePath: "/accept-invitation" },
@@ -1025,6 +1025,169 @@ test("acceptance strips the secret from browser history, retains it through sign
   assert.ok(!JSON.stringify([redirects, chosen]).includes(inviteToken));
   innerHooks.unmount();
 });
+
+for (const pathname of ["/accept-invitation", "/accept-invitation/", "/ACCEPT-INVITATION"]) {
+  test(`invitation account switching preserves the pending token on ${pathname}`, async t => {
+    const appHooks = mountHooks();
+    let invitationHooks, signedInHooks, renderedSignedInHooks, onAuth, finishSignOut;
+    let account = identity;
+    const invitedAccount = {
+      user: { userId: "invited-user" },
+      session: { tokens: { accessToken: { toString: () => "invited-access-token" } } },
+    };
+    let location = { pathname, hash: "#token=" + inviteToken };
+    const navigationEntries = [], requests = [];
+    const stored = new Map();
+    const logs = ["log", "info", "warn", "error", "debug"].map(method =>
+      t.mock.method(console, method, () => {}));
+    const writeStorage = t.mock.fn((key, value) => stored.set(String(key), String(value)));
+    const storage = {
+      getItem: key => stored.get(key) ?? null,
+      setItem: writeStorage,
+      removeItem: key => stored.delete(key),
+    };
+    const previousWindow = globalThis.window;
+    globalThis.window = {
+      addEventListener() {}, removeEventListener() {}, setInterval: () => 1, clearInterval() {}, clearTimeout() {},
+      sessionStorage: storage, localStorage: storage,
+    };
+    const navigate = (destination, options) => {
+      navigationEntries.push([destination, options]);
+      location = typeof destination === "string" ? { pathname: destination, hash: "" } : destination;
+    };
+    const Route = () => null;
+    const PublicApp = () => null;
+    const routing = { ...router, Route, useLocation: () => location, useNavigate: () => navigate };
+    const auth = {
+      inspectAuthSession: async () => account ? { status: "active", userId: account.user.userId } : { status: "invalid" },
+      requireAuthSession: async () => account,
+      getCurrentUser: async () => account.user,
+      signOut: () => new Promise(resolve => { finishSignOut = resolve; }),
+    };
+    const fetchAcceptance = async (url, options) => {
+      requests.push({ url, method: options.method, bearer: options.headers.Authorization, body: JSON.parse(options.body) });
+      if (options.headers.Authorization !== "Bearer invited-access-token") return new Response(null, { status: 403 });
+      return Response.json({ event_id: first.event_id, member_id: coPlanner.member_id, role: "CO_PLANNER" });
+    };
+
+    try {
+      await withCollaborationApi(fetchAcceptance, async (collaborationApi, eventApi) => {
+        const eventsContext = loadModule("../src/features/events/EventsContext.tsx", {
+          react: React, "react/jsx-runtime": jsxRuntime, "aws-amplify/utils": {},
+          "./services/eventApi": eventApi, "../auth/services/authService": auth,
+          "./components/EditEventModal": {}, "./hooks/useEventDetails": {},
+        });
+        const invitation = loadModule("../src/features/collaboration/AcceptInvitation.tsx", {
+          react: {
+            useState: (...args) => (signedInHooks ?? invitationHooks).react.useState(...args),
+            useRef: (...args) => signedInHooks.react.useRef(...args),
+            useEffect: (...args) => (signedInHooks ?? invitationHooks).react.useEffect(...args),
+          },
+          "react/jsx-runtime": jsxRuntime, "react-router-dom": routing,
+          "../../components/page": page, "../../components/ui": ui, "../auth/PublicPage": { PublicApp },
+          "../auth/hooks/useUserProfile": { useUserProfile: () => ({ profile: { displayName: account.user.userId } }) },
+          "../events/EventsContext": eventsContext, "../events/services/eventApi": eventApi,
+          "./collaborationApi": collaborationApi,
+        });
+        const { default: App } = loadModule("../src/App.tsx", {
+          react: { ...appHooks.react, lazy: () => () => null }, "react/jsx-runtime": jsxRuntime,
+          "aws-amplify/utils": { Hub: { listen: (_channel, callback) => { onAuth = callback; return () => {}; } } },
+          "react-router-dom": routing, "./features/auth/services/authService": auth,
+          "./features/events/components/CreateEventModal": {}, "./components/layout": {}, "./components/page": page,
+          "./features/auth/PublicPage": { PublicApp }, "./features/events/EventsContext": eventsContext,
+          "./features/events/EventWorkspace": {}, "./features/collaboration/AcceptInvitation": invitation,
+          "./routes/navigation": navigation,
+        });
+        const render = () => {
+          const tree = appHooks.render(App);
+          const route = elementWith(tree, node => node.type === Route
+            && node.props.path === invitation.invitationAcceptancePath
+            && router.matchPath(node.props.path, location.pathname));
+          if (!route) {
+            renderedSignedInHooks?.unmount();
+            renderedSignedInHooks = undefined;
+            invitationHooks?.unmount();
+            invitationHooks = undefined;
+            return tree;
+          }
+          invitationHooks ??= mountHooks();
+          const screen = invitationHooks.render(() => invitation.AcceptInvitation(route.props.element.props));
+          if (screen.type.name !== "AcceptAsSignedInUser") {
+            renderedSignedInHooks?.unmount();
+            renderedSignedInHooks = undefined;
+            return screen;
+          }
+          renderedSignedInHooks ??= mountHooks();
+          signedInHooks = renderedSignedInHooks;
+          try {
+            return signedInHooks.render(() => screen.type(screen.props));
+          } finally {
+            signedInHooks = undefined;
+          }
+        };
+        const button = (tree, label) => elementWith(tree, node => node.type === ui.Button && node.props.children === label);
+        const unavailable = tree => elementWith(tree, node => node.type === "h1" && node.props.children === "Invitation link unavailable");
+        render();
+        await settleCollaboration();
+        assert.ok(button(render(), "Switch account"));
+        assert.deepEqual(navigationEntries, [[{ pathname, hash: "" }, { replace: true }]]);
+        assert.deepEqual(requests, []);
+
+        navigate("/");
+        render();
+        navigate(pathname);
+        assert.ok(unavailable(render()), "leaving the route discards the pending invitation");
+        location = { pathname, hash: "#token=" + inviteToken };
+        render();
+        button(render(), "Accept Invitation").props.onClick();
+        await settleCollaboration();
+        const denied = render();
+        assert.match(elementWith(denied, node => node.props.role === "alert").props.children, /verified email/);
+        assert.equal(button(denied, "Accept Invitation").props.disabled, true);
+        assert.equal(requests.length, 1);
+        assert.equal(requests[0].bearer, "Bearer access-token-a");
+        assert.deepEqual([...stored], []);
+
+        button(denied, "Switch account").props.onClick();
+        assert.equal(render().props.label, "Checking your session...");
+        account = null;
+        onAuth({ payload: { event: "signedOut" } });
+        assert.equal(render().props.label, "Checking your session...");
+        finishSignOut();
+        await settleCollaboration();
+        const login = render();
+        assert.equal(login.type, PublicApp);
+        assert.equal(login.props.page, "login");
+        assert.deepEqual(location, { pathname, hash: "" });
+
+        account = invitedAccount;
+        onAuth({ payload: { event: "signedIn" } });
+        login.props.enterApp();
+        await settleCollaboration();
+        const confirmation = button(render(), "Accept Invitation");
+        assert.equal(confirmation.props.disabled, false);
+        assert.equal(requests.length, 1, "sign-out and sign-in must not accept the invitation");
+        confirmation.props.onClick();
+        confirmation.props.onClick();
+        await settleCollaboration();
+        assert.equal(requests.length, 2);
+        assert.deepEqual(requests[1], {
+          url: "/api/event-invitations/accept", method: "POST",
+          bearer: "Bearer invited-access-token", body: { token: inviteToken },
+        });
+        assert.deepEqual([...stored], [["eventwise:selected-event:invited-user", first.event_id]]);
+        assert.deepEqual(writeStorage.mock.calls.map(call => call.arguments), [...stored]);
+        assert.deepEqual(navigationEntries.at(-1), ["/app/dashboard", { replace: true }]);
+        assert.ok(!JSON.stringify([navigationEntries, [...stored], logs.flatMap(log => log.mock.calls.map(call => call.arguments))]).includes(inviteToken));
+      }, auth);
+    } finally {
+      renderedSignedInHooks?.unmount();
+      invitationHooks?.unmount();
+      appHooks.unmount();
+      globalThis.window = previousWindow;
+    }
+  });
+}
 
 test("the existing switcher and profile show the selected event's name and actual role", () => {
   let state = { events: [first, second], selectedEvent: second, eventDetails: second, detailsStatus: "ready", status: "ready", selectEvent: () => {} };
