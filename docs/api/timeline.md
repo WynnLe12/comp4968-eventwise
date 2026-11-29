@@ -193,7 +193,7 @@ Writes use condition expressions: POST requires the key not to exist, PATCH requ
 | Item visibility | Recipients |
 | --- | --- |
 | `TEAM` | Subscribed organizers of the event |
-| `GUESTS` | Subscribed organizers + guests in `EventWise_Guests` with an `email` and `rsvpStatus` not `DECLINED` |
+| `GUESTS` | Subscribed organizers + guests in `EventWise_Guests` with an `email` whose `rsvpStatus` is `ACCEPTED` (they said they're coming). `UNINVITED`, `PENDING` and `REJECTED` guests get no timeline emails |
 
 When a PATCH changes `visibility`, recipients are the union of the audiences before and after, so guests learn an activity was removed from their schedule. Before sending, subscribers are filtered to current `event_members`. Addresses are deduplicated case-insensitively.
 

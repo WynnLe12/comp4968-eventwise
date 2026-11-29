@@ -428,7 +428,7 @@ function ActivityEditor({
                 {notifiable
                   ? form.visibility === "TEAM" && item.visibility === "TEAM"
                     ? "Planners who turned on timeline emails."
-                    : "Planners who turned on timeline emails, and guests with an email address."
+                    : "Planners who turned on timeline emails, and guests who said they're coming."
                   : "Available when the name, time, place or visibility changes."}
               </span>
             </div>
@@ -495,7 +495,7 @@ function DeleteActivityDialog({
           <span>
             {item.visibility === "TEAM"
               ? "Planners who turned on timeline emails."
-              : "Planners who turned on timeline emails, and guests with an email address."}
+              : "Planners who turned on timeline emails, and guests who said they're coming."}
           </span>
         </div>
       </label>
