@@ -1196,6 +1196,7 @@ test("the existing switcher and profile show the selected event's name and actua
     "react-router-dom": router,
     "../routes/navigation": navigation, "./ui": ui,
     "../features/auth/hooks/useUserProfile": { useUserProfile: () => ({ profile: { displayName: "Signed-in user", initials: "SU" }, loading: false }) },
+    "../features/alerts/useEventAlerts": { useEventAlerts: () => ({ unreadCount: 0 }) },
     "../features/events/EventsContext": { useEvents: () => state },
     "../features/events/eventPresentation": presentation,
   });
@@ -1246,6 +1247,7 @@ test("profile disclosure offers sign-out and dismisses on Escape and outside poi
       react: hooks.react, "react/jsx-runtime": jsxRuntime, "react-router-dom": router,
       "../routes/navigation": navigation, "./ui": ui,
       "../features/auth/hooks/useUserProfile": { useUserProfile: () => ({ profile: null, loading: false }) },
+      "../features/alerts/useEventAlerts": { useEventAlerts: () => ({ unreadCount: 0 }) },
       "../features/events/EventsContext": { useEvents: () => ({}) },
       "../features/events/eventPresentation": presentation,
     });
@@ -1354,9 +1356,9 @@ test("event workspace renders loading, empty, retry, and unavailable states inst
   // Connected pages receive the workspace; unconnected sections still hide sample data.
   assert.match(render("guests"), /LIVE CONTENT/);
   assert.match(render("coplanners"), /LIVE CONTENT/);
-  // Tasks is connected to the Task API (Feature 12); Alerts isn't connected yet.
+  // Tasks (Feature 12) and Alerts (Feature 9) are connected.
   assert.match(render("tasks"), /LIVE CONTENT/);
-  assert.match(render("alerts"), /not available for this event/);
+  assert.match(render("alerts"), /LIVE CONTENT/);
   // The timeline is connected to the Timeline API (Feature 13).
   assert.match(render("timeline"), /LIVE CONTENT/);
   state = { ...state, status: "empty" };
